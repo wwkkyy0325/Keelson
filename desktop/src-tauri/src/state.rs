@@ -13,7 +13,7 @@ use keel_core::{
 };
 use keelson::engine::Engine;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
 use crate::config::{self, DesktopConfig};
@@ -134,16 +134,21 @@ pub struct DesktopState {
     /// Serializes index reads and writes; the session documents themselves
     /// are replaced atomically.
     pub session_io: Mutex<()>,
+    /// Where a packaged install keeps the files it ships with (the rig set and
+    /// its profiles). A source run has none and falls back to the repository.
+    pub resource_dir: Option<PathBuf>,
 }
 
 impl DesktopState {
     pub fn new(app: AppHandle) -> Self {
+        let resource_dir = app.path().resource_dir().ok();
         Self {
             open: Mutex::new(HashMap::new()),
             interactions: Arc::new(DesktopInteractions::new(app)),
             config: Mutex::new(config::load_config()),
             current: Mutex::new(None),
             session_io: Mutex::new(()),
+            resource_dir,
         }
     }
 

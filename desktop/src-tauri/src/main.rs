@@ -7,6 +7,7 @@ mod catalog;
 mod checkpoints;
 mod commands;
 mod config;
+mod defaults;
 mod perf;
 mod records;
 mod sessions;

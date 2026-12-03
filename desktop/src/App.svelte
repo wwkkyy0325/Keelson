@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import {
     cancelTurn,
     forceRecover,
@@ -174,6 +175,25 @@
     }
   }
 
+  /// The way out of a failure page about the project itself: the buttons
+  /// beside this one repeat the same open call, so a project that was deleted
+  /// or moved keeps them failing. Another folder is a different call.
+  async function chooseWorkspace(): Promise<void> {
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      defaultPath: $session.workspace || setup?.lastWorkspace || undefined,
+    }).catch(() => null);
+    if (typeof picked !== "string") return;
+    phase = "loading";
+    bootError = null;
+    const failure = await enterApp(picked);
+    if (failure) {
+      bootError = failure;
+      phase = "failed";
+    }
+  }
+
   async function retryBoot(): Promise<void> {
     phase = "loading";
     bootError = null;
@@ -264,8 +284,10 @@
       </button>
       <button onclick={retryBoot}>{$t("app.retry")}</button>
       <button onclick={recoverNow}>{$t("app.recover")}</button>
+      <button onclick={chooseWorkspace}>{$t("app.chooseWorkspace")}</button>
     </div>
     <p class="hint">{$t("app.recoverHint")}</p>
+    <p class="hint">{$t("app.chooseWorkspaceHint")}</p>
   </div>
 {:else}
   <Chat

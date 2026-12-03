@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::checkpoints;
 use crate::config::{self, ProjectEntry};
+use crate::defaults;
 use crate::records;
 use crate::sessions::{self, SessionMeta};
 use crate::state::{Connection, CurrentSession, DesktopState, OpenConversation, RunningTurn};
@@ -807,7 +808,7 @@ fn setup_state_now(state: &DesktopState) -> SetupState {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    let discovery = rig::discover(&rig_dirs());
+    let discovery = discover_rigs(state);
     let key_slot = active_key_slot(&config);
     let has_key = config::load_key(&key_slot, &key_slot)
         .ok()
@@ -1434,14 +1435,11 @@ async fn open_inner(
         }
     }
     let wanted = rig_for_session(&session_list, &session_id, &preferred);
-    let discovery = rig::discover(&rig_dirs());
-    let rig = discovery
-        .rigs
-        .iter()
-        .find(|rig| rig.name == wanted)
-        .or_else(|| discovery.rigs.iter().find(|rig| rig.name == fallback))
+    let discovery = discover_rigs(&state);
+    let rig = pick_rig(&discovery.rigs, &wanted, fallback)
         .cloned()
-        .ok_or_else(|| format!("找不到 rig `{wanted}`"))?;
+        .ok_or_else(|| missing_rig_reason(&discovery))?;
+    restore_profile_if_missing(&state, &rig);
     let store_path = sessions::session_path(&state_dir, &workspace, &session_id);
     // An explainer project starts from the kit: without it the renderer and
     // the data checks have nothing to run. A series keeps its kit per episode,
@@ -1627,7 +1625,41 @@ fn resolve_workspace(state: &DesktopState, workspace: Option<String>) -> PathBuf
             }
         }
     };
-    std::fs::canonicalize(&wanted).unwrap_or(wanted)
+    usable_workspace(wanted, default_workspace)
+}
+
+/// A project directory that can be opened, whatever the configuration says.
+///
+/// The recorded project may have been deleted, and opening it must not become
+/// the thing that keeps the window shut: the conversations of a project are
+/// keyed by its path, so putting the empty directory back restores the list
+/// they belong to. When even that fails — a path on a drive that is gone, a
+/// file where a directory should be — the default workspace is opened instead
+/// and the project can be picked again from the header.
+fn usable_workspace(wanted: PathBuf, fallback: impl FnOnce() -> PathBuf) -> PathBuf {
+    // `canonicalize` succeeds on a file too, so the directory is checked first:
+    // a file standing where the project should be is not a project.
+    if wanted.is_dir() {
+        if let Ok(path) = std::fs::canonicalize(&wanted) {
+            return path;
+        }
+    }
+    if !wanted.exists() && std::fs::create_dir_all(&wanted).is_ok() {
+        if let Ok(path) = std::fs::canonicalize(&wanted) {
+            eprintln!(
+                "workspace `{}` was missing; it has been created again",
+                wanted.display()
+            );
+            return path;
+        }
+    }
+    let fallback = fallback();
+    eprintln!(
+        "workspace `{}` cannot be opened; using `{}`",
+        wanted.display(),
+        fallback.display()
+    );
+    fallback
 }
 
 fn state_dir_for(workspace: &Path) -> PathBuf {
@@ -2844,6 +2876,72 @@ fn rig_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// The rigs the app should offer, with the install's own copy written back
+/// when the state directory holds none at all.
+///
+/// This is the difference between a rig set somebody deleted and an app that
+/// cannot open: the files ship with the install, and a missing one is restored
+/// rather than reported as a dead end (ADR 0086).
+fn discover_rigs(state: &DesktopState) -> rig::Discovery {
+    let dirs = rig_dirs();
+    let found = rig::discover(&dirs);
+    if !found.rigs.is_empty() {
+        return found;
+    }
+    let Some(state_dir) = rig::state_dir() else {
+        return found;
+    };
+    let written = defaults::install(&state_dir, &defaults::roots(state.resource_dir.clone()));
+    if written == 0 {
+        return found;
+    }
+    eprintln!("no rig was found; {written} file(s) of the shipped set were written back");
+    rig::discover(&dirs)
+}
+
+/// The rig a conversation runs: the one it recorded, else the default, else
+/// whatever this install has. `None` only when no rig file exists at all.
+fn pick_rig<'a>(rigs: &'a [rig::Rig], wanted: &str, fallback: &str) -> Option<&'a rig::Rig> {
+    rigs.iter()
+        .find(|rig| rig.name == wanted)
+        .or_else(|| rigs.iter().find(|rig| rig.name == fallback))
+        .or_else(|| rigs.first())
+}
+
+/// The reason the window cannot open, written for the person reading it: which
+/// rig was asked for, what was searched, and what stopped the rest.
+fn missing_rig_reason(discovery: &rig::Discovery) -> String {
+    let searched = rig_dirs()
+        .iter()
+        .map(|dir| dir.display().to_string())
+        .collect::<Vec<_>>()
+        .join("、");
+    let mut reason = format!("找不到可用的 rig（已搜索：{searched}）");
+    if let Some(problem) = discovery.errors.first() {
+        reason.push_str(&format!("；{problem}"));
+    }
+    reason
+}
+
+/// A rig whose profile file went missing still shows in the list, and then the
+/// engine cannot be built from it. Put the shipped profile back.
+fn restore_profile_if_missing(state: &DesktopState, rig: &rig::Rig) {
+    if rig.profile.is_file() {
+        return;
+    }
+    let Some(state_dir) = rig::state_dir() else {
+        return;
+    };
+    let written =
+        defaults::install_profiles(&state_dir, &defaults::roots(state.resource_dir.clone()));
+    if written > 0 {
+        eprintln!(
+            "profile `{}` was missing; {written} file(s) of the shipped set were written back",
+            rig.profile.display()
+        );
+    }
+}
+
 /// The Windows canonical form carries a `\?\` prefix; people do not.
 fn display_path(path: &Path) -> String {
     let text = path.display().to_string();
@@ -2955,6 +3053,78 @@ mod tests {
         let list = vec![meta("s-1", "  ")];
         assert_eq!(rig_for_session(&list, "s-1", "coding-live"), "coding-live");
         assert_eq!(rig_for_session(&[], "s-9", "general"), "general");
+    }
+
+    /// A project folder somebody deleted must not be the reason the window
+    /// stays shut. The conversations of a project are keyed by its path, so
+    /// putting the empty folder back restores the list that belongs to it
+    /// (ADR 0086).
+    #[test]
+    fn a_deleted_project_is_created_again() {
+        let temp = tempfile::TempDir::new().expect("a temp dir");
+        let gone = temp.path().join("project");
+
+        let opened = super::usable_workspace(gone.clone(), || temp.path().join("default"));
+
+        assert!(gone.is_dir());
+        assert_eq!(opened, std::fs::canonicalize(&gone).expect("the folder"));
+        assert!(!temp.path().join("default").exists());
+    }
+
+    /// A path that cannot be a directory — a file stands where it should be, a
+    /// drive is gone — opens the default workspace instead of failing to open.
+    #[test]
+    fn a_project_that_cannot_be_created_falls_back() {
+        let temp = tempfile::TempDir::new().expect("a temp dir");
+        let blocked = temp.path().join("project");
+        std::fs::write(&blocked, "not a directory").expect("a file");
+        let fallback = temp.path().join("default");
+        std::fs::create_dir_all(&fallback).expect("the fallback");
+
+        let opened = super::usable_workspace(blocked, || fallback.clone());
+
+        assert_eq!(opened, fallback);
+    }
+
+    fn rig_fixture(name: &str) -> keelson::rig::Rig {
+        keelson::rig::Rig {
+            name: name.to_owned(),
+            title: name.to_owned(),
+            description: String::new(),
+            profile: Path::new("profile.toml").to_path_buf(),
+            extra_roots: Vec::new(),
+            path: Path::new("rig.toml").to_path_buf(),
+        }
+    }
+
+    fn rig_name(rig: Option<&keelson::rig::Rig>) -> Option<&str> {
+        rig.map(|rig| rig.name.as_str())
+    }
+
+    /// The rig chain: the one the conversation recorded, then the default, then
+    /// whatever this install has. "Keelson will not open" is only correct when
+    /// there is no rig file at all.
+    #[test]
+    fn the_rig_chain_ends_at_whatever_the_install_has() {
+        let rigs = vec![rig_fixture("coding-live"), rig_fixture("office")];
+        let pick = super::pick_rig;
+
+        assert_eq!(
+            rig_name(pick(&rigs, "office", "coding-live")),
+            Some("office")
+        );
+        // A recorded rig whose file is gone takes the default.
+        assert_eq!(
+            rig_name(pick(&rigs, "gone", "coding-live")),
+            Some("coding-live")
+        );
+        // The default gone too: any rig beats the failure page.
+        assert_eq!(
+            rig_name(pick(&rigs, "gone", "also-gone")),
+            Some("coding-live")
+        );
+        // Only an install with no rig at all has nothing to run.
+        assert!(pick(&[], "coding-live", "coding-live").is_none());
     }
 
     #[tokio::test]
