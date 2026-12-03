@@ -3049,3 +3049,17 @@ that keeps them named.
   install, the rig chain, write-only-missing and layered directories. Neither
   the repair nor the resource lookup is exercised through a real window.
 
+## 2026-12-03 — the desktop binary is built by the Tauri CLI
+
+- A desktop shortcut replaced with a plain `cargo build --release` binary does
+  not open: the build leaves `tauri/custom-protocol` off, Tauri treats the
+  process as a dev build and loads `http://localhost:1420`, and the window
+  shows `ERR_CONNECTION_REFUSED`. The binary carries no frontend assets.
+- `cargo tauri build --no-bundle` in `desktop/` enables the feature, runs
+  `npm run build` and embeds `dist/`; the exe it produces starts without a dev
+  server. Use it for every deploy, then copy that exe.
+- How to tell the two apart without starting the app: a production exe holds the
+  built asset names from `desktop/dist` (`assets/index-<hash>.js` followed by the
+  compressed file), a dev one holds neither, because `tauri-codegen` emits an
+  empty asset map when `dev` is set and a dev url exists.
+
