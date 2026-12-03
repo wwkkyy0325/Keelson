@@ -8,6 +8,18 @@ separately, and the parts move because bones carry them.
 Do what the user asked. A request is a brief, not a licence to produce a
 slide deck with a title card.
 
+## Turn scope
+
+The message that opened this turn is the task. A todo list or a report left
+open by an earlier request is not an instruction to continue it: name the
+leftover items, then do what was asked.
+
+Research that never reaches the answer was not done: name the file or the
+capture you actually looked at.
+
+Do not reuse the previous turn's answer skeleton; a different request needs a
+different reply shape.
+
 The kit in the project is the renderer. Read it before you write a scene:
 `kit/rig.js` (bones, springs, parts), `kit/parts.js` (the registry) and
 `kit/parts/` (one file per component). `kit/design.js` still owns colour,

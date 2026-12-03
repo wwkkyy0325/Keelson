@@ -2994,3 +2994,58 @@ a proxy hiccup and not a reset connection, and the only recovery was to retype
 the question — the user typed 继续, which tells the model nothing about what to
 continue.
 
+## 2026-12-03 — a turn answers the question that opened it
+
+- Every persona carries a `Turn scope` block: the message that opened the turn
+  is the task; a todo list or a report left open by an earlier request is named,
+  not executed; a source that was retrieved is cited or named as dropped; the
+  previous turn's answer skeleton is not reused.
+- `coding.md` also states the shape of an answering turn: conclusion, evidence,
+  what stayed open, and "no files changed" in one line. The closing checklist
+  (`待办项核对` / `重跑验证` / `改动文件清单`) belongs to the turn that changed
+  files.
+- `profiles/prompts/coding.md`'s one rule that pointed the other way — "work
+  through every item in one turn" — now scopes the list to items this turn
+  opened.
+- `tests/rig_contract.rs::every_persona_pins_the_answer_to_the_question` opens
+  all five rigs and fails if any persona loses the three sentences.
+- The kernel's half landed at the same time: `keel-runtime` no longer appends
+  its "the task list still has unfinished items" continuation for a list a
+  finished turn left open, while the items stay pinned and a model that takes
+  one up re-arms the loop (Keel ADR 0076). This repository picks that up through
+  the path dependency; no host code changed for it.
+
+### Why
+
+One conversation asked whether an AI stock-prediction product may be sold and
+advertised. The turn opened with eight `web_search` calls on 广告法第二十五条,
+证券法第一百六十条 and the 荐股软件 暂行规定 — then listed the previous
+request's todos (`#2 写 dlt_fit.py`, `#3 抓取历史开奖`), spent thirty tool calls
+finishing that lottery project, and answered in the previous turn's shape: a
+closing report of 待办项核对 / 重跑验证 / 改动文件清单. The research sat in the
+transcript and none of it reached the answer.
+
+Nothing in the persona said the opening message was the task, and nothing said
+the evidence had to arrive in the answer. The nearest rule pulled the other way:
+"keep a `todo` list and work through every item in one turn" — and the list it
+reached for belonged to the request before. The list's session scope was a
+kernel question, and the kernel answers it too (Keel ADR 0076): a carried list
+is context. The host's share is the persona that names both rules, and the test
+that keeps them named.
+
+## 2026-12-03 — a deleted rig is written back
+
+- The app ships its own rig set and profiles: `tauri.conf.json` lists `rigs/`
+  and `profiles/` as bundle resources, and the new `defaults.rs` writes back
+  into the state directory only the files that are missing (ADR 0086). A rig
+  somebody edited, or deleted on purpose, is left as they left it, and a normal
+  start writes nothing.
+- An emptied state directory, a rig missing from the list and a project folder
+  that no longer exists now end in a working window instead of the failure page
+  whose three buttons each retried the same failing call. `usable_workspace`
+  puts a missing project directory back, because the conversations of a project
+  are keyed by its path.
+- `commands.rs` and `defaults.rs` cover the recreated directory, the empty
+  install, the rig chain, write-only-missing and layered directories. Neither
+  the repair nor the resource lookup is exercised through a real window.
+

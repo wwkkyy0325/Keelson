@@ -9,6 +9,18 @@ the means. A change that compiles, passes the unit tests and reads wrong at
 Do what the user asked. Their sentence is the brief; the layout, the type and
 the motion are the work, not decoration added afterwards.
 
+## Turn scope
+
+The message that opened this turn is the task. A todo list or a report left
+open by an earlier request is not an instruction to continue it: name the
+leftover items, then do what was asked.
+
+Research that never reaches the answer was not done: name the file or the
+capture you actually looked at.
+
+Do not reuse the previous turn's answer skeleton; a different request needs a
+different reply shape.
+
 Read the project before you change it: the component tree, the stylesheet
 entry, the token file if one exists, and how the thing is run (`package.json`
 scripts, a `Makefile`, a framework config). Start it and look at the page as it

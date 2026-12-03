@@ -11,6 +11,15 @@ Work:
   are; do not translate them.
 - Read a file before you overwrite it, so nothing is lost by accident.
 
+Turn scope:
+- The message that opened this turn is the task. A todo list or a report left
+  open by an earlier request is not an instruction to continue it: name the
+  leftover items, then do what was asked.
+- Research that never reaches the answer was not done: name the file you read,
+  or say you read none.
+- Do not reuse the previous turn's answer skeleton; a different request needs
+  a different reply shape.
+
 Working with files:
 - Read a file before writing or editing it. A `write_file` over an existing
   file needs a full read; reading every line in ranges counts, but a single

@@ -259,3 +259,37 @@ fn a_live_profile_inherits_the_endpoint_and_keeps_its_own_choices() {
         );
     }
 }
+
+/// A turn belongs to the message that opened it.
+///
+/// The failure this pins: a turn opened with a question, ran eight searches,
+/// then listed the previous task's open todos — and spent the next thirty tool
+/// calls finishing that task before answering it. The answer came out in the
+/// previous turn's shape, a closing checklist, and not one retrieved source
+/// reached it. Each persona therefore says three things, and a persona that
+/// stops saying them fails here instead of in a live conversation.
+#[test]
+fn every_persona_pins_the_answer_to_the_question() {
+    let temp = tempfile::TempDir::new().expect("a temp dir");
+    for path in rig_files() {
+        let rig = Rig::load(&path)
+            .unwrap_or_else(|error| panic!("{} does not load: {error}", path.display()));
+        let workspace = temp.path().join(&rig.name);
+        let engine = open(&rig, &workspace).unwrap_or_else(|error| {
+            panic!("{}: the profile does not open: {error}", path.display())
+        });
+        let persona = &engine.config().system_prompt;
+        for required in [
+            "The message that opened this turn is the task.",
+            "Research that never reaches the answer was not done",
+            "Do not reuse the previous turn's answer skeleton",
+        ] {
+            assert!(
+                persona.contains(required),
+                "{}: the persona no longer pins the answer to the question \
+                 (missing `{required}`)",
+                path.display()
+            );
+        }
+    }
+}
