@@ -130,6 +130,7 @@ fn main() {
             commands::build_id,
             commands::load_turns,
             commands::respond_interaction,
+            commands::reply_interaction,
             commands::dismiss_interaction,
             commands::pending_interaction,
             commands::force_recover,

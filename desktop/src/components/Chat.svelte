@@ -15,6 +15,7 @@
     pendingInteraction,
     renameSession,
     reopenSession,
+    replyInteraction,
     respondInteraction,
     savePermission,
     savePreset,
@@ -287,13 +288,15 @@
     const id = activeSessionId;
     untrack(() => {
       if (!id) return;
-      void restoreInteraction();
+      void restoreInteraction(id);
     });
   });
 
-  async function restoreInteraction(): Promise<void> {
+  async function restoreInteraction(sessionId: string): Promise<void> {
     try {
-      const pending = await pendingInteraction();
+      const pending = await pendingInteraction(sessionId);
+      // The reducer drops a card whose sessionId is not this conversation's, so
+      // a restore that lands after a switch leaves the new one alone.
       if (pending) {
         dispatch({ type: "interaction-requested", interaction: pending });
       }
@@ -547,7 +550,24 @@
       await respondInteraction(pending.id, option);
       dispatch({ type: "interaction-resolved", id: pending.id });
     } catch (error) {
-      uiError = errText(error);
+      stale(pending.id, error);
+    } finally {
+      answering = null;
+    }
+  }
+
+  /// Answers in the user's own words. The kernel hands the text to the model as
+  /// the answer, so a question whose options all miss still has a way in.
+  async function reply(text: string): Promise<void> {
+    const pending = $session.pendingInteraction;
+    if (!pending || answering) return;
+    answering = "reply";
+    uiError = null;
+    try {
+      await replyInteraction(pending.id, text);
+      dispatch({ type: "interaction-resolved", id: pending.id });
+    } catch (error) {
+      stale(pending.id, error);
     } finally {
       answering = null;
     }
@@ -562,10 +582,26 @@
       await dismissInteraction(pending.id);
       dispatch({ type: "interaction-resolved", id: pending.id });
     } catch (error) {
-      uiError = errText(error);
+      stale(pending.id, error);
     } finally {
       answering = null;
     }
+  }
+
+  /// A card whose question is gone cannot be answered at all, so a refused
+  /// answer drops it and leaves the reason on screen rather than a dead card.
+  function stale(id: string, error: unknown): void {
+    uiError = errText(error);
+    dispatch({ type: "interaction-resolved", id });
+  }
+
+  /// Stops the turn from the card: the same cancel the composer offers, so the
+  /// turn ends and keeps what it already wrote. The question goes with it.
+  async function cancelFromCard(): Promise<void> {
+    const pending = $session.pendingInteraction;
+    uiError = null;
+    await cancelTurn();
+    if (pending) dispatch({ type: "interaction-resolved", id: pending.id });
   }
 
   function errText(error: unknown): string {
@@ -614,7 +650,9 @@
           interaction={$session.pendingInteraction}
           {answering}
           onAnswer={answer}
+          onReply={reply}
           onDismiss={dismiss}
+          onCancel={cancelFromCard}
         />
       {/if}
 

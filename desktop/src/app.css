@@ -2270,11 +2270,23 @@ footer {
 .permission-dismiss {
   display: flex;
   justify-content: flex-end;
+  gap: 0.4rem;
 }
 
 .permission-dismiss button {
   font-size: 0.75rem;
   color: var(--muted);
+}
+
+.permission-other {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.permission-other input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
 }
 
 .banner {

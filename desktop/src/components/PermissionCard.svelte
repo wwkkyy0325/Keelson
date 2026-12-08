@@ -6,13 +6,29 @@
     interaction,
     answering,
     onAnswer,
+    onReply,
     onDismiss,
+    onCancel,
   }: {
     interaction: Interaction;
     answering: string | null;
     onAnswer: (option: string) => void;
+    onReply: (text: string) => void;
     onDismiss: () => void;
+    onCancel: () => void;
   } = $props();
+
+  /// The user's own words. The kernel hands them to the model as the answer, so
+  /// a question whose options all miss still has a way in.
+  let other = $state("");
+  let busy = $derived(answering !== null);
+
+  function submitOther(event: SubmitEvent): void {
+    event.preventDefault();
+    const text = other.trim();
+    if (!text || busy) return;
+    onReply(text);
+  }
 </script>
 
 <div class="permission">
@@ -26,30 +42,52 @@
           : interaction.kind}
   </div>
   <div class="permission-prompt">{interaction.prompt}</div>
-  <div class="permission-options">
-    {#each interaction.options as option (option.id)}
-      <button
-        class:recommended={interaction.recommended === option.id}
-        onclick={() => onAnswer(option.id)}
-        disabled={answering !== null}
-      >
-        {$permissionLabel(option.id, option.label)}
-        {#if interaction.recommended === option.id}
-          <span class="badge">{$t("app.recommended")}</span>
-        {/if}
-      </button>
-    {/each}
-  </div>
+  {#if interaction.options.length > 0}
+    <div class="permission-options">
+      {#each interaction.options as option (option.id)}
+        <button
+          class:recommended={interaction.recommended === option.id}
+          onclick={() => onAnswer(option.id)}
+          disabled={busy}
+        >
+          {$permissionLabel(option.id, option.label)}
+          {#if interaction.recommended === option.id}
+            <span class="badge">{$t("app.recommended")}</span>
+          {/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if interaction.kind !== "permission_approval"}
-    <div class="permission-dismiss">
+    <form class="permission-other" onsubmit={submitOther}>
+      <input
+        bind:value={other}
+        placeholder={$t("interaction.otherPlaceholder")}
+        aria-label={$t("interaction.other")}
+        disabled={busy}
+      />
+      <button type="submit" disabled={busy || other.trim() === ""}>
+        {$t("interaction.otherSend")}
+      </button>
+    </form>
+  {/if}
+  <div class="permission-dismiss">
+    {#if interaction.kind !== "permission_approval"}
       <button
         class="ghost"
         title={$t("interaction.dismissHint")}
         onclick={onDismiss}
-        disabled={answering !== null}
+        disabled={busy}
       >
         {$t("interaction.dismiss")}
       </button>
-    </div>
-  {/if}
+    {/if}
+    <button
+      class="ghost"
+      title={$t("interaction.cancelHint")}
+      onclick={onCancel}
+    >
+      {$t("interaction.cancel")}
+    </button>
+  </div>
 </div>

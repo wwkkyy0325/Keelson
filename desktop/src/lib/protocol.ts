@@ -246,6 +246,9 @@ export type InteractionOption = {
 
 export type Interaction = {
   id: string;
+  /// The conversation whose turn is waiting on this question. The card is
+  /// drawn there and nowhere else.
+  sessionId?: string;
   kind: string;
   prompt: string;
   options: InteractionOption[];

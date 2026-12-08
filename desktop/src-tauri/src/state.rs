@@ -250,6 +250,13 @@ impl DesktopState {
 
 struct Pending {
     id: String,
+    /// The conversation whose turn is waiting on this. A card belongs to the
+    /// conversation that asked it, so switching away neither moves it nor
+    /// closes it.
+    session: String,
+    /// The counter value that named the id, so `current` can pick the oldest
+    /// when one conversation somehow holds two.
+    order: u64,
     request: InteractionRequest,
     reply: oneshot::Sender<InteractionResponse>,
 }
@@ -265,6 +272,10 @@ pub struct InteractionOptionView {
 #[serde(rename_all = "camelCase")]
 pub struct InteractionRequested {
     pub id: String,
+    /// The conversation that asked. The window draws the card there and only
+    /// there: without this field the event landed in whichever conversation
+    /// happened to be on screen.
+    pub session_id: String,
     pub kind: String,
     pub prompt: String,
     pub options: Vec<InteractionOptionView>,
@@ -289,14 +300,37 @@ impl DesktopInteractions {
         }
     }
 
-    /// Answers by option. A late answer for an interaction that was cancelled
-    /// or timed out is a no-op: the turn already moved on.
+    /// Answers by option. A question that is no longer open is an error rather
+    /// than a quiet success: the window would otherwise clear the card and the
+    /// user would believe the turn heard an answer it never received.
     pub fn respond(&self, id: &str, option: &str) -> Result<(), String> {
+        let request = self.request_of(id)?;
+        if request.kind != InteractionKind::PermissionApproval
+            && !request.options.iter().any(|open| open.id == option)
+        {
+            return Err(format!("{id} 没有给出这个选项：{option}"));
+        }
         let Some(pending) = self.take(id) else {
-            return Ok(());
+            return Err(closed(id));
         };
         let response = response_for(&pending.request, option);
         let _ = pending.reply.send(response);
+        Ok(())
+    }
+
+    /// Answers in the user's own words. The kernel hands the text to the model
+    /// as the answer, so a question whose options all miss still has a way in.
+    pub fn reply(&self, id: &str, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("没有填写内容".to_owned());
+        }
+        let Some(pending) = self.take(id) else {
+            return Err(closed(id));
+        };
+        let _ = pending.reply.send(InteractionResponse::Freeform {
+            text: text.to_owned(),
+        });
         Ok(())
     }
 
@@ -304,23 +338,77 @@ impl DesktopInteractions {
     /// the model the item was deferred and to list it in the final report.
     pub fn dismiss(&self, id: &str) -> Result<(), String> {
         let Some(pending) = self.take(id) else {
-            return Ok(());
+            return Err(closed(id));
         };
         let _ = pending.reply.send(InteractionResponse::Deferred);
         Ok(())
     }
 
-    /// The interaction the turn is waiting on, if any. A reloaded window asks
-    /// once on session open because it missed the original event.
-    pub fn current(&self) -> Option<InteractionRequested> {
+    /// The question this conversation's turn is waiting on, if any. A reloaded
+    /// window asks once on open because it missed the original event, and it
+    /// asks for one conversation so the card cannot be carried into another.
+    pub fn current(&self, session: &str) -> Option<InteractionRequested> {
         let pending = self
             .pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         pending
             .values()
-            .next()
-            .map(|pending| requested_view(&pending.id, &pending.request))
+            .filter(|pending| pending.session == session)
+            .min_by_key(|pending| pending.order)
+            .map(|pending| requested_view(&pending.id, &pending.session, &pending.request))
+    }
+
+    /// The request behind an id, cloned. Reading it before removing it lets an
+    /// option the question never offered be refused while the card stays.
+    fn request_of(&self, id: &str) -> Result<InteractionRequest, String> {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        pending
+            .get(id)
+            .map(|pending| pending.request.clone())
+            .ok_or_else(|| closed(id))
+    }
+
+    /// Registers a question and waits for the window to answer it. The session
+    /// travels with the card: the event names it, so the window draws the card
+    /// in the conversation that asked, and a reload asks for that same one.
+    async fn request_for(
+        &self,
+        session: &str,
+        request: InteractionRequest,
+        cancel: &CancelToken,
+    ) -> InteractionResponse {
+        let order = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = format!("i-{order}");
+        let payload = requested_view(&id, session, &request);
+        let (reply, answer) = oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                id.clone(),
+                Pending {
+                    id: id.clone(),
+                    session: session.to_owned(),
+                    order,
+                    request,
+                    reply,
+                },
+            );
+        let _guard = InteractionGuard {
+            pending: Arc::clone(&self.pending),
+            app: self.app.clone(),
+            id: id.clone(),
+            session: session.to_owned(),
+        };
+        let _ = self.app.emit(EV_INTERACTION_REQUESTED, payload);
+        tokio::select! {
+            _ = cancel.cancelled() => InteractionResponse::Cancelled,
+            result = answer => result.unwrap_or(InteractionResponse::Deferred),
+        }
     }
 
     fn take(&self, id: &str) -> Option<Pending> {
@@ -329,10 +417,11 @@ impl DesktopInteractions {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(id);
-        if pending.is_some() {
-            let _ = self
-                .app
-                .emit(EV_INTERACTION_RESOLVED, serde_json::json!({ "id": id }));
+        if let Some(pending) = &pending {
+            let _ = self.app.emit(
+                EV_INTERACTION_RESOLVED,
+                serde_json::json!({ "id": pending.id, "sessionId": pending.session }),
+            );
         }
         pending
     }
@@ -345,6 +434,7 @@ struct InteractionGuard {
     pending: Arc<Mutex<HashMap<String, Pending>>>,
     app: AppHandle,
     id: String,
+    session: String,
 }
 
 impl Drop for InteractionGuard {
@@ -358,15 +448,16 @@ impl Drop for InteractionGuard {
         if removed {
             let _ = self.app.emit(
                 EV_INTERACTION_RESOLVED,
-                serde_json::json!({ "id": self.id }),
+                serde_json::json!({ "id": self.id, "sessionId": self.session }),
             );
         }
     }
 }
 
-fn requested_view(id: &str, request: &InteractionRequest) -> InteractionRequested {
+fn requested_view(id: &str, session: &str, request: &InteractionRequest) -> InteractionRequested {
     InteractionRequested {
         id: id.to_owned(),
+        session_id: session.to_owned(),
         kind: request.kind.as_str().to_owned(),
         prompt: request.prompt.clone(),
         options: request
@@ -381,41 +472,34 @@ fn requested_view(id: &str, request: &InteractionRequest) -> InteractionRequeste
     }
 }
 
+/// One conversation's door to the app-wide registry. The kernel asks through
+/// this, so every card carries the conversation whose turn is waiting on it.
+pub struct SessionPort {
+    inner: Arc<DesktopInteractions>,
+    session: String,
+}
+
+impl SessionPort {
+    pub fn new(inner: Arc<DesktopInteractions>, session: String) -> Self {
+        Self { inner, session }
+    }
+}
+
 #[async_trait]
-impl InteractionPort for DesktopInteractions {
+impl InteractionPort for SessionPort {
     async fn request(
         &self,
         request: InteractionRequest,
         cancel: &CancelToken,
     ) -> InteractionResponse {
-        if request.kind != InteractionKind::PermissionApproval && request.options.is_empty() {
-            return InteractionResponse::Deferred;
-        }
-        let id = format!("i-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
-        let payload = requested_view(&id, &request);
-        let (reply, answer) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(
-                id.clone(),
-                Pending {
-                    id: id.clone(),
-                    request,
-                    reply,
-                },
-            );
-        let _guard = InteractionGuard {
-            pending: Arc::clone(&self.pending),
-            app: self.app.clone(),
-            id: id.clone(),
-        };
-        let _ = self.app.emit(EV_INTERACTION_REQUESTED, payload);
-        tokio::select! {
-            _ = cancel.cancelled() => InteractionResponse::Cancelled,
-            result = answer => result.unwrap_or(InteractionResponse::Deferred),
-        }
+        self.inner.request_for(&self.session, request, cancel).await
     }
+}
+
+/// The sentence the window shows when an answer arrives for a question the
+/// turn is no longer waiting on.
+fn closed(id: &str) -> String {
+    format!("{id} 已经不在等待；这一轮可能已经结束，或者这个问题已被取消。")
 }
 
 fn response_for(request: &InteractionRequest, option: &str) -> InteractionResponse {

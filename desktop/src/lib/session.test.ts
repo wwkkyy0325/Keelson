@@ -314,6 +314,30 @@ describe("session reducer", () => {
     expect(state.pendingInteraction).toBeNull();
   });
 
+  it("draws a card only in the conversation that asked for it", () => {
+    // The card names the conversation whose turn is waiting; a conversation
+    // that did not ask must drop the event, or a switch carries the question
+    // along to wherever the user went.
+    const interaction = {
+      id: "i-9",
+      sessionId: "s-a",
+      kind: "clarify",
+      prompt: "Which one?",
+      options: [{ id: "one", label: "One" }],
+    };
+    const asked = reduce(
+      { ...initialSession(), sessionId: "s-a" },
+      { type: "interaction-requested", interaction },
+    );
+    expect(asked.pendingInteraction?.id).toBe("i-9");
+
+    const elsewhere = reduce(
+      { ...initialSession(), sessionId: "s-b" },
+      { type: "interaction-requested", interaction },
+    );
+    expect(elsewhere.pendingInteraction).toBeNull();
+  });
+
   it("clears a pending interaction when the turn ends", () => {
     const interaction = {
       id: "i-2",

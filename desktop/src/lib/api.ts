@@ -242,15 +242,24 @@ export function respondInteraction(
   return invoke("respond_interaction", { id, option });
 }
 
+/// Answers a question in the user's own words. The text reaches the model as
+/// the answer, so a card whose options all miss is not a dead end.
+export function replyInteraction(id: string, text: string): Promise<void> {
+  return invoke("reply_interaction", { id, text });
+}
+
 /// Closes the card without answering; the turn continues with a deferred note.
 export function dismissInteraction(id: string): Promise<void> {
   return invoke("dismiss_interaction", { id });
 }
 
-/// The interaction the backend is still waiting on, for a window that reloaded
-/// after the original event.
-export function pendingInteraction(): Promise<Interaction | null> {
-  return invoke("pending_interaction");
+/// The question a conversation's turn is still waiting on, for a window that
+/// reloaded after the original event. It names the conversation, so a reload
+/// restores the card where it was asked rather than in whatever is on screen.
+export function pendingInteraction(
+  sessionId: string | null = shownSession(),
+): Promise<Interaction | null> {
+  return invoke("pending_interaction", { sessionId });
 }
 
 /// Subscribes the reducer to every backend event. Call before opening a

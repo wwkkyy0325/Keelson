@@ -506,8 +506,14 @@ export function reduce(state: SessionState, action: Action): SessionState {
         lastError: action.message,
       };
 
-    case "interaction-requested":
+    case "interaction-requested": {
+      // The card belongs to the conversation that asked. Routing already sends
+      // the event to that conversation; this second check covers the restore
+      // path, which asks by id and can answer after a switch.
+      const asked = action.interaction.sessionId;
+      if (asked && state.sessionId && asked !== state.sessionId) return state;
       return { ...state, pendingInteraction: action.interaction };
+    }
 
     case "interaction-resolved":
       return {

@@ -21,7 +21,9 @@ use crate::config::{self, ProjectEntry};
 use crate::defaults;
 use crate::records;
 use crate::sessions::{self, SessionMeta};
-use crate::state::{Connection, CurrentSession, DesktopState, OpenConversation, RunningTurn};
+use crate::state::{
+    Connection, CurrentSession, DesktopState, OpenConversation, RunningTurn, SessionPort,
+};
 use crate::taskdoc;
 
 pub const EV_TURN_STARTED: &str = "keelson:turn-started";
@@ -1466,7 +1468,10 @@ async fn open_inner(
         workspace: workspace.clone(),
         state_dir: state_dir.clone(),
         store_path,
-        interactions: state.interactions.clone(),
+        interactions: Arc::new(SessionPort::new(
+            state.interactions.clone(),
+            session_id.clone(),
+        )),
         deltas: Some(delta_tx),
         model,
         permission: config.permission.as_deref().and_then(permission_level),
@@ -2852,16 +2857,32 @@ pub fn respond_interaction(
     state.inner().interactions.respond(&id, &option)
 }
 
+/// Answers a question in the user's own words. The text reaches the model as
+/// the answer, so a card whose options all miss is not a dead end.
+#[tauri::command]
+pub fn reply_interaction(
+    state: State<'_, SharedState>,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    state.inner().interactions.reply(&id, &text)
+}
+
 #[tauri::command]
 pub fn dismiss_interaction(state: State<'_, SharedState>, id: String) -> Result<(), String> {
     state.inner().interactions.dismiss(&id)
 }
 
+/// The question a conversation's turn is still waiting on. The window names the
+/// conversation, so a reload restores the card in the one that asked instead of
+/// whichever conversation happened to be open.
 #[tauri::command]
 pub fn pending_interaction(
     state: State<'_, SharedState>,
+    session_id: Option<String>,
 ) -> Option<crate::state::InteractionRequested> {
-    state.inner().interactions.current()
+    let session = session_id.as_deref().filter(|id| !id.is_empty())?;
+    state.inner().interactions.current(session)
 }
 
 fn rig_dirs() -> Vec<PathBuf> {
