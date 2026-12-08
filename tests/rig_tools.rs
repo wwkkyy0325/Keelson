@@ -130,6 +130,28 @@ fn the_office_rig_exposes_document_tools() {
 }
 
 #[test]
+fn the_coding_rig_reads_a_greenfield_brief_as_a_shape() {
+    let temp = tempfile::TempDir::new().expect("a temp dir");
+    let engine = open("coding-live", "profiles/coding-live.toml", temp.path());
+
+    // A one-line brief for something that does not exist yet ("a personal
+    // site") is a shape, not a spec. The persona names the rule, the control
+    // tool that carries the open decisions, and where the rule stops: inside a
+    // repository, the tree settles the answer and asking is the waste.
+    let persona = &engine.config().system_prompt;
+    for required in [
+        "A brief names a shape, not a spec:",
+        "one `keel_interact` call",
+        "None of this applies inside a repository that already decides",
+    ] {
+        assert!(
+            persona.contains(required),
+            "the coding persona lost `{required}`: the contract is not loaded"
+        );
+    }
+}
+
+#[test]
 fn the_figure_rig_exposes_render_and_probe() {
     let temp = tempfile::TempDir::new().expect("a temp dir");
     let engine = open("figure", "profiles/figure-live.toml", temp.path());

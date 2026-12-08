@@ -89,6 +89,20 @@ a full read before `write_file`, `line_numbers` when lines matter, `mutates`
 for a writing shell command, `apply_edits` for a cross-file change, a
 `git_diff` review before finishing, and a completed `todo` list in one turn.
 
+It also refuses to fill a greenfield brief by invention (ADR 0087). A message
+that says what a thing is for ("a personal site for my IP: jobs, notes") does
+not say which pages exist, what the copy says or how it looks; the turn
+delivers the structure, one real page, placeholders named as placeholders and a
+build, then asks the two to four questions it would otherwise have answered
+for the user — all of them in one `keel_interact` call, because a second one
+in the same response is refused and ends the turn. A brief for something that
+is not a site takes the same shape: one script that runs end to end, its paths
+and columns as constants, `# TODO` where the user's knowledge goes. What
+summons the question is where the missing answer lives, not how big the build
+would be: a thirty-line script that invents a column name costs the user the
+same as a site that invents a bio. The rule stops at a repository that already
+decides: a bug, a refactor or a failing check is answered, not asked about.
+
 ## Writing a brief
 
 A turn costs what its brief does. The same rig spent 617.79 s on a one-line bug
@@ -114,9 +128,12 @@ tool (`clarify`, `choice`, `plan_approval`); the provider turns the call into an
 it as a card with the options. `PermissionCard` answers with the option id, so
 a `choice` needs no new UI.
 
-The persona uses it narrowly: ask once, before editing, only when the
-repository cannot answer a choice that changes the result — which file holds
-the behavior, whether a test may change, which reading of the request is meant.
+The persona uses it in two places. Once, before editing, when the repository
+cannot answer a choice that changes the result — which file holds the behavior,
+whether a test may change, which reading of the request is meant. And in a
+greenfield turn, where the answer is the user's own facts, voice or taste and is
+therefore not in the workspace at all (ADR 0087): the shape is built, the
+sections and the copy wait for the answer.
 The model names the option it would pick in `recommended`, and the card marks
 it (`推荐` / `Recommended`), so the answer is one click.
 Everything else keeps existing behavior, states the assumption, and continues.
@@ -130,7 +147,7 @@ task to help a few large ones.
 | Keel kernel | Tool contracts: read ledger, CRLF, multi-edit, apply-edits, glob, regex/context search, ignore walk, shell, trash, verification, turn driver, acceptance selector. |
 | Keelson host | Engines, stores, rig schema, check detection/selection, named ids, git tool, registry, persona/instructions. |
 | Deterministic evals | `examples/demo-workspace`, `inventory-workspace`, `shop-workspace`, `polyglot-workspace`, `cross-file-workspace`, `messy-workspace`. |
-| Live evals | `coding_eval` (Python two-module), `shop_eval` (Rust multi-file), `polyglot_eval` (Node vs failing Python), `cross_file_eval` (two-file rename), `messy_eval` (1274-line Python plus 570-line Java repair), `ask_eval` (a choice the repository cannot answer), `real_task_eval` (external copy). |
+| Live evals | `coding_eval` (Python two-module), `shop_eval` (Rust multi-file), `polyglot_eval` (Node vs failing Python), `cross_file_eval` (two-file rename), `messy_eval` (1274-line Python plus 570-line Java repair), `ask_eval` (a choice the repository cannot answer), `greenfield_eval` (one-line briefs in two shapes — a site and a script — counted in calls and files, failing when nothing is asked), `real_task_eval` (external copy). |
 
 Live eval record on 2026-11-09 against a local OpenAI-compatible endpoint
 (`q2_0`, 256k window):
@@ -157,6 +174,18 @@ Live eval record on 2026-11-08:
 | `cross_file_eval` | passed (11.71 s) |
 | `keelson doctor` | 2 rigs, 2 profiles |
 
+Live eval record on 2026-12-03, against the desktop's own DeepSeek slot
+(`deepseek-flash` at `https://api.deepseek.com`, key read from the app's
+`api-key:deepseek.keelson` keychain entry):
+
+| Eval | Result |
+|---|---|
+| `greenfield_eval` | run 1 failed (156.09 s, 29 calls, 22 files; the one `choice` came after the build), runs 2 and 3 passed (119.19 s / 272.90 s, 9 and 10 files; the `choice` came first) |
+
+Run 1 is what put the number in the persona: the ten-file ceiling, the route
+list written as data, and the ban on invented personal facts all date from it
+(ADR 0087).
+
 A live eval is a model run, not a deterministic test. The first `coding_eval`
 attempt was a model-side miss; the rerun passed without a code change. Treat a
 single live failure as a signal to inspect the transcript, not as a product
@@ -181,6 +210,23 @@ defect.
 - Shell-only mutations depend on the model setting `mutates`.
 - The desktop checkpoint undo covers the latest turn only.
 - A `git_diff` in a non-repository workspace returns a plain message.
+- A greenfield brief used to have no run verdict. `tests/greenfield_eval.rs`
+  now encodes two, as tests: `a_site_brief_comes_back_as_a_shape` and
+  `a_pipeline_brief_comes_back_as_a_shape` — ≤ 40 calls, ≤ 12 files, at least
+  one file, and at least one question. Run on 2026-12-03 against
+  `deepseek-flash`: the site brief 29/22 (fail, asked after the build), 10/9 and
+  23/10 (pass), 17/10 and 12/10 on the current wording; the pipeline brief 39/2
+  with nothing asked (fail), then 29/3, 30/1 and 24/1 (pass, one question
+  first). The final pair ran together in 285.25 s. What runs on every
+  `cargo test` is still only `tests/rig_tools.rs` matching the persona
+  sentences — the live eval stays `#[ignore]`d because it needs a key and a
+  provider.
+- Two interactions in one model response end the turn. The driver retries once
+  and then reports `model returned more than one interaction in one response`
+  (`crates/keel-runtime/src/driver.rs`, Keel), and since only the last of the
+  queued requests is answered, accepting them would silently drop questions.
+  One measured run died that way (3 calls, 0 files); the persona now says one
+  `keel_interact` call carries every question.
 
 ## Next candidates
 
@@ -189,3 +235,7 @@ defect.
    ecosystems.
 3. Checkpoint history with per-turn undo.
 4. A real-repository eval with several ecosystems and tests.
+5. A third brief whose answers are the user's but the build is trivial — a
+   one-off query, a rename script — to check the ask trigger survives a brief
+   the model can finish in two tool calls. The script shape passed, but it was
+   the smallest one that still had a schema to guess.

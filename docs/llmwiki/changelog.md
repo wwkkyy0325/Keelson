@@ -3063,3 +3063,94 @@ that keeps them named.
   compressed file), a dev one holds neither, because `tauri-codegen` emits an
   empty asset map when `dev` is set and a dev url exists.
 
+## 2026-12-03 — a brief names a shape, not a spec
+
+- One line — `我要做一个个人站，后续放我的各种内容信息` — produced 107 model
+  calls in 850.6 s and a finished Astro site: 30 files under `src/`, 21 KB of
+  stylesheet, three invented notes, three invented projects, a resume page of
+  invented entries, OG image, RSS, sitemap and a deploy workflow (session
+  `s-18ef479f2ed94a64`, rig `coding-live`, workspace
+  `D:\workspace-new\wwkkyy0325\Drydock`). The turn then listed the placeholders
+  the user had to replace, which is the tell: the cost of the invention landed
+  on them, as a rewrite to supervise instead of a head start.
+- Both rules that decided it were written for a repository: `Do what the user
+  asked`, and `Never ask the user to choose … answers nothing the code could
+  not`. With no tree to consult, the model consulted itself and invented the
+  sections, the copy, the sample content and the look.
+- `profiles/prompts/coding.md` gains `A brief names a shape, not a spec` (ADR
+  0087): structure, one real page or entry, placeholders named as placeholders,
+  a build that runs, and the two to four decisions the turn would otherwise have
+  made — offered through `keel_interact` `kind = "choice"` with a `recommended`
+  option, or a numbered list when they are not a fork. It stops at a bug, a
+  refactor or a failing check, where the tree settles the answer.
+- `Never ask the user to choose` and `For every gap, keep existing behavior and
+  continue` now name where they stop, so the three rules no longer contradict.
+- `tests/rig_tools.rs::the_coding_rig_reads_a_greenfield_brief_as_a_shape` pins
+  the rule, the control tool and the scope sentence; `cargo test --test
+  rig_tools` → `5 passed; 0 failed`.
+- `tests/greenfield_eval.rs` encodes the case for a live run: the brief word
+  for word in an empty directory, then at most 40 model calls and at most 12
+  files, with an empty workspace also counting as a failure. It is `#[ignore]`d
+  and was not run here — this environment has no eval key — so the behaviour is
+  still unmeasured; the wiring test above is what guards the text.
+- The state copy under `~/.keelson/profiles/prompts/coding.md` is written by the
+  install only when it is missing (ADR 0086), so a running desktop build reads
+  the old text until that file is replaced by hand.
+- It was replaced by hand on 2026-12-03: `keelson rig show coding-live` run from
+  `C:\Users\29066\Desktop` resolves the state copy, so the rule is live there
+  without a rebuild.
+
+## 2026-12-03 — the greenfield eval ran, and the first wording failed it
+
+- `tests/greenfield_eval.rs` ran against the desktop's own provider slot
+  (`deepseek-flash` at `https://api.deepseek.com`, key read from the app's
+  `api-key:deepseek.keelson` keychain entry). Run 1, on the wording ADR 0087 was
+  written with: 29 model calls, 22 files, and the one `choice` asked **after**
+  the site was built — a four-route Astro site with `resume.ts` and
+  `projects.ts` of invented entries. Passed in calls, failed the 12-file
+  ceiling.
+- The persona gained the numbers the run was missing: a ten-file ceiling, the
+  remaining routes written as a `{ path, title, placeholder }` list instead of
+  page components, placeholders that say what belongs there (`此处放自我介绍`)
+  instead of plausible invented copy, and "ask before the second route, not
+  after the fifth".
+- Runs 2 and 3 on that wording: 10 calls / 9 files (119.19 s) and 23 calls / 10
+  files (272.90 s), both passed, both asking `choice` first — one page, a
+  `routes.ts` list, no invented facts. Same brief, same endpoint, no code
+  change between run 1 and run 2 except the persona.
+
+## 2026-12-03 — the shape rule is measured on a script too
+
+- `tests/greenfield_eval.rs` gained
+  `a_pipeline_brief_comes_back_as_a_shape`: the same empty directory and the
+  same three counts, for
+  `我想弄个脚本，把我下载文件夹里的表格合到一张总表里，按月拆开，每周跑一次就行`.
+  The first run failed the way the site run had: 39 calls, two files, and
+  nothing asked — a `merge_tables.py` with invented columns. Every count the
+  rule carried (ten files, one page, the route list) was satisfied by one
+  script, so the size trigger never fired.
+- `profiles/prompts/coding.md` now triggers the question on where the missing
+  answer lives, not on how big the build is: an answer that exists only in the
+  user's head is theirs to settle "even when the whole tool is thirty lines".
+  The rule names the non-site shape too — one script that runs end to end, paths
+  and columns as constants at the top, `# TODO` where the user's knowledge goes —
+  and requires one `keel_interact` call carrying every question, because a
+  second one in the same response is refused by the driver after one retry and
+  ends the turn. One measured run died exactly that way (3 calls, 0 files).
+- The eval's floor dropped from two files to one: for a script the script is the
+  shape. The ceilings — twelve files, forty calls — are unchanged.
+- `tests/rig_tools.rs` pins the new sentences, matching one `keel_interact` call
+  instead of the old `kind = "choice"` phrase; `cargo test --test rig_tools`
+  still reports `5 passed; 0 failed`.
+- Live runs on 2026-12-03, same endpoint (`deepseek-flash` at
+  `https://api.deepseek.com`, key read from `api-key:deepseek.keelson`), each
+  brief into an empty directory: pipeline 39/2 with nothing asked (fail), 29/3
+  (pass), 30/1 (the test's floor, not the persona), 24/1 (pass); site 17/10 and
+  12/10 on the current wording (pass). Both tests together: `2 passed; 0 failed`
+  in 285.25 s with `--test-threads=1`.
+- ADR 0087 gained a third decision (where the answer lives, not how big the
+  build is) and both run tables; `docs/llmwiki/coding-rig.md` carries the new
+  numbers, the two-brief eval and the interaction limit.
+- The state copy under `~/.keelson/profiles/prompts/coding.md` was overwritten
+  again, since the install writes it only when it is missing (ADR 0086).
+
