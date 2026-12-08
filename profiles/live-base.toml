@@ -35,3 +35,15 @@ budget = 1000
 
 [permission]
 level = "full_auto"
+
+[interaction]
+# A question waits for the answer. Nothing moves on by itself: the deadline
+# that would let the turn continue past an unanswered card is turned off, and
+# the only ways out are the card's own buttons — answer, skip, or cancel.
+#
+# `block` is the kernel's "wait until the host answers" mode; the host still
+# sees its cancel token, so cancelling the turn ends the wait.
+on_timeout = "block"
+# A turn that asks more than this many questions fails outright, so the number
+# is a ceiling on a talkative model rather than a budget to spend.
+max_per_turn = 16
