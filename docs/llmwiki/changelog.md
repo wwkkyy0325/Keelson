@@ -3154,3 +3154,31 @@ that keeps them named.
 - The state copy under `~/.keelson/profiles/prompts/coding.md` was overwritten
   again, since the install writes it only when it is missing (ADR 0086).
 
+## 2026-12-10 — the answer keeps every round of the turn
+
+- A turn that looked something up answered with its closing paragraph and
+  nothing else. The kernel defined the answer body as the latest text-only
+  round, replaced and never joined (`keel-core/src/answer.rs`, one `set_body`
+  per turn in `driver.rs`), so every round that said what it had found and then
+  called another tool was dropped. `desktop/src/lib/session.ts` mirrored the
+  rule: commentary from a call that went on to use a tool moved into
+  `running.process`, which is memory-only and discarded by the `turn-finished`
+  swap, and the stored turn kept `answer` alone.
+- The kernel now joins the rounds (Keel ADR 0089): `Answer::append_body` keeps
+  each round in the order the model wrote it, a blank line between, and the
+  driver calls it once per round instead of writing one body at the end. The
+  desktop needs no change — the rounds arrive inside the answer now, so what
+  used to flash past in the process card is in the transcript afterwards.
+- Measured on the 169 turns stored under `~/.keelson/sessions`: 130 kept an
+  answer shorter than a tenth of what their tools returned, the widest
+  `c129015febcb5825` turn 9 at 122 calls, 279 810 characters of tool output and
+  2 738 characters of answer. Seven turns stored no answer at all; all seven
+  were cancelled or failed mid-lookup.
+- `tests/answer_eval.rs` is the live check for the shape: four lists whose
+  numbers exist only in the files, so the turn must read them; the answer must
+  then carry the numbers and at least nine tenths of the characters the turn
+  wrote. On `deepseek-flash` it passed in 2.43 s — 3 model calls, 196
+  characters of answer, 196 of transcript, so this run wrote no commentary
+  between the reads; the round-by-round rule itself is pinned by the kernel
+  test `every_round_of_the_turn_is_the_answer`.
+
