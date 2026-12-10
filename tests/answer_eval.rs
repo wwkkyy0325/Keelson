@@ -14,6 +14,12 @@
 //! the model wrote on the way (measured against the transcript, which is every
 //! text delta of the turn).
 //!
+//! `a_turn_keeps_the_notes_it_wrote_between_reads` asks for those notes
+//! outright. Its brief rules the codes out of the closing paragraph, so a body
+//! that keeps only that paragraph cannot hold them, and the revision count
+//! separates the two kernels by itself: one write per turn before ADR 0089, one
+//! per round after it.
+//!
 //! ```text
 //! DEEPSEEK_API_KEY=... cargo test --test answer_eval -- --ignored --nocapture
 //! ```
@@ -125,6 +131,89 @@ async fn a_lookup_turn_keeps_what_it_found() {
     assert!(
         body * 10 >= transcript * 9,
         "the answer kept {body} of the {transcript} characters the turn wrote"
+    );
+}
+
+/// The notes a turn writes between reads are the same case, asked for rather
+/// than left to the model: one line as each file is read, and a closing
+/// paragraph that repeats no code. The codes can then only reach the answer
+/// through the rounds that carried a tool call, which is the round the old
+/// kernel dropped.
+const NOTES_BRIEF: &str = "workspace 里有四个清单文件，清单-A.txt 到 清单-D.txt。\
+请逐个读取，不要一次读多个：每读完一个文件，先写一行笔记“读到 <编号>，数量 <数量>”，\
+再去读下一个。全部读完后，最后一段只写合计数字，不要重复任何编号。";
+
+#[tokio::test]
+#[ignore = "needs a live provider key"]
+async fn a_turn_keeps_the_notes_it_wrote_between_reads() {
+    let Some(model) = common::eval_model() else {
+        eprintln!("skipping: set DEEPSEEK_API_KEY or KEELSON_EVAL_BASE_URL");
+        return;
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let temp = tempfile::TempDir::new().expect("a temp dir");
+    let workspace = temp.path().join("notes");
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let mut total = 0u32;
+    for (name, code, count) in LISTS {
+        total += count;
+        std::fs::write(workspace.join(name), format!("编号：{code}\n数量：{count}\n"))
+            .expect("a list");
+    }
+
+    let rig = Rig {
+        name: "coding".to_owned(),
+        title: "Coding".to_owned(),
+        description: "Four lists to read one at a time.".to_owned(),
+        profile: root.join("profiles/coding.toml"),
+        extra_roots: Vec::new(),
+        path: root.join("tests/fixtures/coding-rig.toml"),
+    };
+    let state_dir = temp.path().join("state");
+    let store_path = state_dir.join("session.json");
+    let engine = Engine::open(OpenRequest {
+        rig,
+        workspace: workspace.clone(),
+        state_dir,
+        store_path,
+        interactions: Arc::new(ApprovePermissions),
+        deltas: None,
+        model: Some(model),
+        permission: None,
+        acceptance: false,
+        search_url: None,
+        search_key: None,
+    })
+    .expect("the engine opens");
+
+    let outcome = engine
+        .run_turn(NOTES_BRIEF, CancelToken::new())
+        .await
+        .expect("the turn completes");
+
+    let answer = outcome.answer.body.clone();
+    eprintln!("turn done: {}", outcome.is_done());
+    eprintln!("model calls: {}", outcome.model_calls);
+    eprintln!("body revisions: {}", outcome.answer.revision);
+    eprintln!("answer chars: {}", answer.chars().count());
+    eprintln!("--- answer ---\n{answer}\n--------------");
+
+    assert!(outcome.is_done(), "turn did not finish: {answer}");
+    for (name, code, _) in LISTS {
+        assert!(
+            answer.contains(code),
+            "the answer lost the note about {code} in {name}: {answer}"
+        );
+    }
+    assert!(
+        answer.contains(&total.to_string()),
+        "the answer lost the sum {total}: {answer}"
+    );
+    assert!(
+        outcome.answer.revision >= 2,
+        "the turn finished with {} body revision(s) over {} model calls: {answer}",
+        outcome.answer.revision,
+        outcome.model_calls
     );
 }
 

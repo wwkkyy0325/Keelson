@@ -3181,4 +3181,10 @@ that keeps them named.
   characters of answer, 196 of transcript, so this run wrote no commentary
   between the reads; the round-by-round rule itself is pinned by the kernel
   test `every_round_of_the_turn_is_the_answer`.
+- A second live case asks for those notes outright — read the lists one at a
+  time, write a line after each, close with the total and no codes — so the
+  codes can only reach the answer through rounds that called a tool. On
+  `deepseek-flash` it passed with 6 model calls and **4 body revisions**: four
+  notes and the closing line, a blank line between, where the old kernel kept a
+  single revision holding `合计 45`.
 
