@@ -1,0 +1,21 @@
+# The hardware rig: a schematic and a board, checked by ERC and DRC.
+#
+# What makes this rig different is the contract in its persona, not its
+# subject. Four of the twelve steps in board design have a signal a machine can
+# settle — ERC, netlist parity, DRC, the deliverable exports — and the persona
+# is written around them: the report is pasted, the exit code is shown, and the
+# other eight steps are reported as judgement. A change whose acceptance is a
+# test belongs to the coding rig; one whose acceptance is a DRC report belongs
+# here.
+#
+# KiCad is the assumed tool (`.kicad_sch`, `.kicad_pcb`, `kicad-cli`). It is not
+# a dependency of this file: the persona tells the agent to find it and report
+# its absence rather than assume it.
+#
+# The desktop app is the face: open it from the directory of the KiCad project
+# and pick Hardware in the rig chip of an empty conversation.
+
+name = "hardware"
+title = "Hardware (KiCad)"
+description = "Draw a schematic and a board, and gate them on ERC, netlist parity, DRC and the exports."
+profile = "../profiles/hardware-live.toml"

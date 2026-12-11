@@ -3232,3 +3232,40 @@ that keeps them named.
   `checkpoints/<project>/turns.json` while the first is mid-turn and reports the
   running turn as "中途退出". It was closed after the screenshot.
 
+## 2026-12-11 — a hardware rig, gated on ERC and DRC
+
+- `rigs/hardware.toml`, `profiles/hardware-live.toml`,
+  `profiles/prompts/hardware.md`. Nothing new in the engine: the rig is the
+  coding profile's tool set at the same temperature, and what changes is the
+  contract in the persona.
+- The persona orders the twelve steps of board design and marks the four that a
+  machine can settle — ERC, netlist parity, DRC, the deliverable exports — and
+  says the other eight are the user's judgement and must be reported as such.
+  KiCad is assumed, not required: the agent is told to run `kicad-cli version`,
+  look under `C:\Program Files\KiCad\<version>\bin\` when it is not on `PATH`,
+  and say so instead of designing something it cannot check.
+- `.keelson/checks.toml` carries the two gates:
+  `kicad-cli sch erc --exit-code-violations` and
+  `kicad-cli pcb drc --exit-code-violations`. Both flags are from the KiCad 9.0
+  CLI reference (`docs.kicad.org/9.0/en/cli/cli.html`); `pcb drc` exits 5 when
+  a violation exists. The persona tells the agent to read the installed
+  version's `-h` output, because flags move between versions.
+- Not a new tool and not a new shell: rigs are files (ADR 0001), and the
+  acceptance the kernel already runs is a program with arguments.
+- Validated as the repository validates every rig: `keelson doctor` resolved
+  `hardware -> profile hardware-live (FullAuto), check idle 300 s`, and
+  `cargo test --test rig_contract` passed 6/6 with the new file present, which
+  opens the engine, resolves the persona and checks the visible tools.
+- KiCad is not installed on this machine, so the ERC and DRC commands have not
+  been run anywhere yet. The first project that adopts this rig is where they
+  get their first real report.
+
+### Why
+
+The earlier discussion settled the shape: a hardware agent is a rig, not a
+second application, because the only four steps with an objective signal are
+already expressible as a program the verification loop runs. Writing the rig
+first also shows where the shape runs out — ERC and DRC say a net is driven and
+a track is wide enough, not that the button lights the LED, and no tool in this
+set closes that gap.
+

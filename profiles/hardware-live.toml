@@ -1,0 +1,31 @@
+# The hardware rig against the live endpoint. Shared settings are in
+# `live-base.toml`; this file holds what differs.
+
+[profile]
+name = "hardware-live"
+extends = "live-base.toml"
+
+[model]
+# A net name, a reference and a pin number are read back exactly; a variation
+# on them is a broken board. Same reason as the coding rig, kept at the same
+# value so a re-run produces the same schematic.
+temperature = 0.2
+
+[tools]
+# The code tools stay: a KiCad project is a directory of text files, and a
+# schematic is read with `read_file` and `code_search` before KiCad opens it.
+# What is added is the way to look at a render, a 3D body or an opened editor.
+visible = ["read_file", "write_file", "edit_file", "multi_edit", "apply_edits", "list_trash", "restore_file", "list_dir", "glob", "code_search", "git_diff", "move_file", "delete_file", "shell", "todo", "search_history", "web_search", "web_fetch", "list_windows", "screen_capture", "view_image", "launch_app", "wait_for_window", "list_controls"]
+
+[verification]
+# The repository's own checks are `cargo test`; this workspace's are ERC, DRC
+# and the deliverable exports, declared in `.keelson/checks.toml` and run by
+# this mode. The persona carries the order the gates fall in.
+mode = "none"
+# `pcb export step` runs a solid modeller over every 3D model on the board and
+# prints nothing until it finishes; a DRC over a large board is quiet for
+# minutes. The window is inactivity, not a deadline.
+idle_window_ms = 300000
+
+[persona]
+system = "prompts/hardware.md"
