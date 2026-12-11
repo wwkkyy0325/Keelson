@@ -3154,6 +3154,29 @@ that keeps them named.
 - The state copy under `~/.keelson/profiles/prompts/coding.md` was overwritten
   again, since the install writes it only when it is missing (ADR 0086).
 
+## 2026-12-11 — the notes before a tool call fold beside the tool rows
+
+- The turn that added a line number to an edit receipt answered with six
+  announcements in front of its conclusion: `Now the change. First the core
+  function:`, `Now the three call sites:`, `Now multi_edit:`, and three more,
+  each followed by a tool call, all joined into `StoredTurn.answer` by the
+  round-joining rule of 2026-12-10. The desktop had already known better while
+  the turn ran (`running.process`, folded with the reasoning) and threw the
+  distinction away at `turn-finished`, which had no field to carry it.
+- Kernel (Keel ADR 0091): `Answer` keeps the rounds themselves,
+  `AnswerRound { text, tools }`, and the driver sets `tools` from the round's
+  own calls. `reply()` is the prose, `commentary()` the rounds a tool call
+  interrupted; `body` still holds every round, so no reader loses one.
+- `StoredTurn.process` carries the commentary, `TurnView.process` hands it to
+  the desktop, and `Turn.svelte` folds it into the group that already held the
+  reasoning and the tool rows. Sessions written before the field keep their
+  joined answer and are not migrated.
+- Rows are read back with `process` missing (`store::tests::
+  the_notes_before_a_tool_call_are_kept_beside_the_answer`), the view carries
+  it (`a_turn_view_carries_the_notes_before_a_tool_call`), and the kernel side
+  is pinned by `the_reply_skips_rounds_that_went_on_to_call_a_tool` plus the
+  extended `every_round_of_the_turn_is_the_answer`.
+
 ## 2026-12-10 — the answer keeps every round of the turn
 
 - A turn that looked something up answered with its closing paragraph and

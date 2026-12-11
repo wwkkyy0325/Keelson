@@ -33,6 +33,11 @@ export type Turn = {
   seq: number;
   input: string;
   answer: string;
+  /// Text from the rounds that went on to call a tool, oldest first, with no
+  /// joining: the announcements a turn makes on its way to the answer. The
+  /// transcript folds them beside the tool rows so the answer starts at the
+  /// answer (ADR 0091 in Keel). Absent for sessions written before the field.
+  process?: string[];
   /// The model's thinking for this turn, bounded by the engine. Empty for
   /// models that do not think and for sessions written before the field.
   thinking: string;

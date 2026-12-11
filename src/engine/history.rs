@@ -206,6 +206,7 @@ mod tests {
             input: input.to_owned(),
             state: "Done".to_owned(),
             answer: answer.to_owned(),
+            process: Vec::new(),
             thinking: String::new(),
             error: None,
             duration_ms: 1,

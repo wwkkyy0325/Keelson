@@ -131,6 +131,9 @@
 /// The reasoning fold holds the turn's whole train of thought — tens of KB on a
 /// long turn — so it is put in the page when it is opened, like a tool row.
 let thinkingOpen = $state(false);
+/// The commentary a tool call interrupted. Closed by default for the same
+/// reason as the reasoning fold: it is how the turn got there, not the answer.
+let processOpen = $state(false);
 
   function setToolOpen(index: number, open: boolean): void {
     const next = new Set(openTools);
@@ -238,9 +241,12 @@ let thinkingOpen = $state(false);
   </div>
 
   {#if revealed}
-  <!-- Thinking and tool calls share one indented group: both are how the
-       turn got to the answer, collapsed until asked for. -->
-  {#if turn.thinking || turn.tools.length > 0}
+  {@const process = turn.process ?? []}
+  <!-- Thinking, the notes a tool call interrupted, and the tool calls share
+       one indented group: all three are how the turn got to the answer,
+       collapsed until asked for. The notes are folded here rather than left
+       in front of the answer, which is where they used to sit (ADR 0091). -->
+  {#if turn.thinking || turn.tools.length > 0 || process.length > 0}
     <div class="tools">
       {#if turn.thinking}
         <details
@@ -260,6 +266,26 @@ let thinkingOpen = $state(false);
           {#if thinkingOpen}
             <div class="tool-detail">
               <pre>{turn.thinking}</pre>
+            </div>
+          {/if}
+        </details>
+      {/if}
+      {#if process.length > 0}
+        <details
+          class="tool"
+          ontoggle={(event) =>
+            (processOpen = (event.currentTarget as HTMLDetailsElement).open)}
+        >
+          <summary>
+            <span class="tool-mark">·</span>
+            <span class="tool-name">{$t("turn.process")}</span>
+            <span class="tool-time"
+              >{$t("turn.processChars", { count: process.length })}</span
+            >
+          </summary>
+          {#if processOpen}
+            <div class="tool-detail">
+              <pre>{process.join("\n\n")}</pre>
             </div>
           {/if}
         </details>

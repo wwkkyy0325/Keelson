@@ -134,6 +134,11 @@ pub struct TurnView {
     pub seq: u32,
     pub input: String,
     pub answer: String,
+    /// Text from the rounds that went on to call a tool, oldest first. The
+    /// desktop folds it beside the tool rows so the answer's prose starts at
+    /// the answer (ADR 0091 in Keel).
+    #[serde(default)]
+    pub process: Vec<String>,
     /// Thinking the model streamed for this turn, bounded by the engine.
     #[serde(default)]
     pub thinking: String,
@@ -158,6 +163,7 @@ impl From<&StoredTurn> for TurnView {
             seq: turn.seq,
             input: turn.input.clone(),
             answer: turn.answer.clone(),
+            process: turn.process.clone(),
             thinking: turn.thinking.clone(),
             state: turn.state.clone(),
             error: turn.error.clone(),
@@ -808,7 +814,8 @@ impl Engine {
             seq,
             input: input.to_owned(),
             state: outcome.state.to_string(),
-            answer: outcome.answer.body.clone(),
+            answer: outcome.answer.reply(),
+            process: outcome.answer.commentary(),
             thinking: cap_chars(&thinking, STORED_THINKING_CHARS),
             error,
             duration_ms: outcome.duration_ms,
@@ -1952,6 +1959,7 @@ mod tests {
             input: "hi".to_owned(),
             state: "Done".to_owned(),
             answer: "hello".to_owned(),
+            process: Vec::new(),
             thinking: String::new(),
             error: None,
             duration_ms: 2,
@@ -2008,6 +2016,7 @@ mod tests {
             input: "hi".to_owned(),
             state: "Done".to_owned(),
             answer: "hello".to_owned(),
+            process: Vec::new(),
             thinking: String::new(),
             error: None,
             duration_ms: 2,
@@ -3660,6 +3669,7 @@ system = "prompt.md"
             input: "hi".to_owned(),
             state: "Done".to_owned(),
             answer: "hello".to_owned(),
+            process: Vec::new(),
             thinking: String::new(),
             error: None,
             duration_ms: 2,
@@ -3671,6 +3681,23 @@ system = "prompt.md"
             context: None,
             events: Vec::new(),
         }
+    }
+
+    /// The view the desktop draws keeps the notes apart from the answer, so the
+    /// answer's prose starts at the answer (ADR 0091 in Keel).
+    #[test]
+    fn a_turn_view_carries_the_notes_before_a_tool_call() {
+        let mut turn = stored_turn();
+        turn.answer = "the result".to_owned();
+        turn.process = vec!["let me check".to_owned(), "one more call".to_owned()];
+
+        let view = TurnView::from(&turn);
+
+        assert_eq!(view.answer, "the result");
+        assert_eq!(
+            view.process,
+            vec!["let me check".to_owned(), "one more call".to_owned()]
+        );
     }
 
     #[test]

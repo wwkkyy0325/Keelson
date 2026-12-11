@@ -133,6 +133,12 @@ pub struct StoredTurn {
     pub input: String,
     pub state: String,
     pub answer: String,
+    /// Text the model wrote in a round that went on to call a tool: the
+    /// announcements a turn makes on its way to the answer. The answer is the
+    /// rest; a reader that wants everything joins these back in order
+    /// (ADR 0091 in Keel).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub process: Vec<String>,
     /// Model thinking for this turn, bounded by the host. Absent in sessions
     /// written before the field existed.
     #[serde(default)]
@@ -815,6 +821,7 @@ mod tests {
                 input: "hello".to_owned(),
                 state: "Done".to_owned(),
                 answer: "hi".to_owned(),
+                process: Vec::new(),
                 thinking: String::new(),
                 error: None,
                 duration_ms: 3,
@@ -849,6 +856,38 @@ mod tests {
         assert_eq!(loaded.turns[0].answer, "hi");
         assert_eq!(loaded.turns[0].events[0].name, "turn_started");
         assert!(loaded.todos.is_some());
+    }
+
+    /// The notes a tool call interrupted are kept beside the answer, and a row
+    /// written before the field existed still reads (ADR 0091 in Keel).
+    #[test]
+    fn the_notes_before_a_tool_call_are_kept_beside_the_answer() {
+        let dir = tempfile::TempDir::new().expect("a temp dir");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir(&workspace).expect("a workspace");
+        let store = Store::open(dir.path().join("sessions/s-1.json"));
+
+        let mut stored = session(workspace.clone());
+        stored.turns[0].answer = "the result".to_owned();
+        stored.turns[0].process = vec!["let me check".to_owned()];
+        store.save(&stored).expect("save");
+
+        let loaded = store.load(&workspace).expect("load").expect("a session");
+        assert_eq!(loaded.turns[0].answer, "the result");
+        assert_eq!(loaded.turns[0].process, vec!["let me check".to_owned()]);
+
+        let row = store.turns_dir().join("00000001.json");
+        let text = fs::read_to_string(&row).expect("the row");
+        let mut value: serde_json::Value = serde_json::from_str(&text).expect("json");
+        value
+            .as_object_mut()
+            .expect("an object")
+            .remove("process");
+        fs::write(&row, serde_json::to_string(&value).expect("json")).expect("write");
+
+        let loaded = store.load(&workspace).expect("load").expect("a session");
+        assert!(loaded.turns[0].process.is_empty());
+        assert_eq!(loaded.turns[0].answer, "the result");
     }
 
     #[test]
