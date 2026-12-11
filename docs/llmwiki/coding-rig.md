@@ -17,9 +17,9 @@ workspace, speak LSP, or execute an arbitrary command without permission.
 |---|---|
 | `read_file` | UTF-8, `offset`/`limit`, optional `line_numbers`; every read stops at 1000 lines and names the next offset; a ranged read names the file's line count; 8 MiB head cap; the ledger records line coverage, so ranges that cover every line allow a rewrite. |
 | `write_file` | Creates or replaces a file; an existing file needs a full read; the previous version goes to the trash. |
-| `edit_file` | One exact replacement, optional `replace_all`; CRLF/LF fallback preserves the file's endings; needs a current read. |
-| `multi_edit` | Several replacements to one file; validates all in memory, one backup, one write. |
-| `apply_edits` | Parallel `paths`/`old`/`new` lists across files; validates every replacement before any write; a write failure restores earlier files from backups. |
+| `edit_file` | One exact replacement, optional `replace_all`; CRLF/LF fallback preserves the file's endings; needs a current read; the result names the line every replacement landed on.
+| `multi_edit` | Several replacements to one file; validates all in memory, one backup, one write; the result names every line it landed on.
+| `apply_edits` | Parallel `paths`/`old`/`new` lists across files; validates every replacement before any write; a write failure restores earlier files from backups; the result names `file:line` for each replacement. |
 | `glob` | `*` and `**`, newest first, bounded; ignores `.gitignore` and build directories. |
 | `code_search` | Literal or regex, case flag, glob filter, `context` 0-5 with merged blocks; bounded by matches, line length and output bytes; ignore-aware. A file above 8 MiB is not searched and is named in the output. |
 | `git_diff` | Read-only `status` or unstaged `diff`, optional `path`; 15 s timeout and 32 KiB cap; no permission card. |
