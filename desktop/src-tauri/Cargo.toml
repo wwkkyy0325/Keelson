@@ -5,6 +5,13 @@ edition = "2021"
 rust-version = "1.85"
 publish = false
 
+[features]
+# Production builds only. `tauri`'s build script sets `dev = !custom-protocol`,
+# and a `dev` build loads `build.devUrl` (http://localhost:1420) instead of the
+# frontend embedded from `frontendDist`, so a release binary built without this
+# feature opens an ERR_CONNECTION_REFUSED page.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

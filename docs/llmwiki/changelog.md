@@ -3211,3 +3211,24 @@ that keeps them named.
   notes and the closing line, a blank line between, where the old kernel kept a
   single revision holding `合计 45`.
 
+## 2026-12-11 — a release build without the frontend, caught by its own window
+
+- The desktop binary built at 23:07 by a plain `cargo build --release` opened
+  `ERR_CONNECTION_REFUSED` on `http://localhost:1420`: the same trap recorded on
+  2026-12-03. `tauri`'s build script sets `dev = !custom-protocol`
+  (`tauri-2.12.5/build.rs:252-257`), and a `dev` build loads `build.devUrl`
+  instead of the assets from `frontendDist`, so the binary carried no
+  `assets/index-<hash>.js` at all.
+- `desktop/src-tauri/Cargo.toml` now declares the feature the template ships
+  with — `[features] custom-protocol = ["tauri/custom-protocol"]` — so
+  `cargo build --release --features custom-protocol` produces a binary that
+  embeds `dist/`. `cargo tauri build --no-bundle` remains the deploy path and
+  enables the same feature.
+- Detected without starting the app, as the 2026-12-03 entry prescribes: the new
+  exe carries `index-BFuujtGF.js` and `index-GkLTifA8.css`, the dev one carried
+  neither. Confirmed by starting it: the window listed the second instance's
+  sessions instead of the failure page.
+- Two instances on one project is not a supported state: the second one reads
+  `checkpoints/<project>/turns.json` while the first is mid-turn and reports the
+  running turn as "中途退出". It was closed after the screenshot.
+
