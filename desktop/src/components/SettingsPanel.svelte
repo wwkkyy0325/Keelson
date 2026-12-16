@@ -68,9 +68,12 @@
   let keySlot = $state("");
   /// The name typed for "save this connection as a preset".
   let presetName = $state("");
-  /// Which preset the form edits (ADR 0091). Clicking a row in the list opens
-  /// that preset here; it does not switch what the window runs.
+  /// Which preset the editor nested under the list edits (ADR 0091). Clicking a
+  /// row configures that preset; it does not switch what the window runs.
   let editPresetId = $state<string | null>(null);
+  /// The nested editor holds a preset that does not exist yet: nothing is
+  /// written until "create" runs.
+  let creating = $state(false);
   /// The last "saved into this preset" line: a save that did not switch the
   /// connection should not be silent.
   let notice = $state<string | null>(null);
@@ -174,6 +177,9 @@
   let editingActive = $derived(
     editingPreset !== null && editingPreset.id === activePreset,
   );
+  /// The second level under the preset list: either an existing preset or one
+  /// being created.
+  let editorOpen = $derived(creating || editingPreset !== null);
   let draftKey = $derived((keyDraft ?? "").trim());
   let shownKey = $derived(keyDraft ?? (revealKey ? (storedKey ?? "") : ""));
 
@@ -529,8 +535,48 @@
     return state;
   }
 
-  /// Stores the form as a new preset and opens it for editing. The list gains a
-  /// row; the running connection stays where it was (ADR 0091).
+  /// Opens the nested editor on a preset that does not exist yet: a clean form
+  /// to fill in and create (ADR 0092). Nothing is written until Create runs,
+  /// and the new preset does not become the active one.
+  function startNew(): void {
+    error = null;
+    notice = null;
+    creating = true;
+    editPresetId = null;
+    presetName = "";
+    searchUrl = "";
+    manualContext = "";
+    keySlot = "custom";
+    // The catalog's default model when the list is loaded; otherwise an empty
+    // manual form.
+    const choice = catalog
+      ? defaultSelection(catalog, { providerId: "", model: "" }, true)
+      : null;
+    if (choice) {
+      choose(choice);
+    } else {
+      manual = true;
+      providerKind = "openai-compatible";
+      baseUrl = "";
+      modelName = "";
+    }
+    // A preset that does not exist has nothing to compare a save against; the
+    // editor's button is Create, not Save.
+    saved = null;
+  }
+
+  /// Closes the nested editor. Nothing is written: closing after typing is a
+  /// cancel, like leaving the panel.
+  function closeEditor(): void {
+    creating = false;
+    editPresetId = null;
+    error = null;
+    notice = null;
+  }
+
+  /// Creates the preset the nested editor describes and opens it for editing.
+  /// The list gains a row; the running connection stays where it was
+  /// (ADR 0091).
   async function createPreset(): Promise<void> {
     error = null;
     notice = null;
@@ -538,8 +584,22 @@
       error = $t("settings.presetName");
       return;
     }
+    if (!manual && !selectedProvider) {
+      error = $t("wizard.error.select");
+      return;
+    }
     if (!activeBaseUrl.trim() || !activeModel.trim()) {
       error = $t("wizard.error.model");
+      return;
+    }
+    if (manual && manualContext.trim() && manualContextValue() === null) {
+      error = $t("settings.contextError");
+      return;
+    }
+    if (!hasKeyForSelection && !draftKey) {
+      error = setup?.hasKey
+        ? $t("settings.keyOther")
+        : $t("settings.error.key");
       return;
     }
     busy = true;
@@ -560,6 +620,7 @@
       const state = await refreshPresets();
       const created = state?.presets.find((preset) => preset.id === id) ?? null;
       if (created) editPreset(created);
+      else creating = false;
     } catch (cause) {
       error = $t("wizard.error.save", { message: errText(cause) });
     } finally {
@@ -572,16 +633,9 @@
     notice = null;
     try {
       await deletePreset(id);
-      const state = await refreshPresets();
-      // The form cannot keep editing a preset that is gone: open the one the
-      // window runs, or none, which lets a save store the form as a new one.
-      if (editPresetId === id) {
-        const next =
-          state?.presets.find((preset) => preset.id === state.activePreset) ??
-          null;
-        if (next) editPreset(next);
-        else editPresetId = null;
-      }
+      await refreshPresets();
+      // The nested editor cannot keep editing a preset that is gone.
+      if (editPresetId === id) closeEditor();
     } catch (cause) {
       error = $t("wizard.error.save", { message: errText(cause) });
     }
@@ -593,6 +647,7 @@
   function editPreset(preset: Preset): void {
     error = null;
     notice = null;
+    creating = false;
     editPresetId = preset.id;
     searchUrl = preset.searchUrl ?? "";
     const context = preset.modelContext ? String(preset.modelContext) : "";
@@ -665,13 +720,6 @@
             {$t("settings.presetsActive", { name: activePresetName })}
           </p>
         {/if}
-        {#if editingPresetName}
-          <p class="hint">
-            {editingActive
-              ? $t("settings.presetEditingActive", { name: editingPresetName })
-              : $t("settings.presetEditing", { name: editingPresetName })}
-          </p>
-        {/if}
         {#if notice}
           <p class="hint">{$t("settings.presetSaved", { name: notice })}</p>
         {/if}
@@ -713,187 +761,247 @@
             {/each}
           </ul>
         {/if}
-        <div class="preset-create">
-          <input
-            bind:value={presetName}
-            placeholder={$t("settings.presetName")}
-            spellcheck="false"
-          />
-          <button class="ghost" onclick={createPreset} disabled={busy}>
-            {$t("settings.presetSave")}
-          </button>
-        </div>
-        <p class="hint">{$t("settings.presetSaveHint")}</p>
-      </section>
+        <button
+          class="ghost preset-new"
+          onclick={startNew}
+          disabled={busy || creating}
+        >
+          {$t("settings.presetNew")}
+        </button>
 
-      <section>
-        <h3>{$t("settings.model")}</h3>
-        <p class="muted">{$t("settings.modelHint")}</p>
+        {#if editorOpen}
+          <div class="preset-editor">
+            <div class="preset-editor-head">
+              <h4>
+                {creating
+                  ? $t("settings.presetNewTitle")
+                  : $t("settings.presetEditTitle", { name: editingPresetName })}
+              </h4>
+              <button class="link" onclick={closeEditor} disabled={busy}>
+                {$t("settings.presetBack")}
+              </button>
+            </div>
+            {#if creating}
+              <label>
+                <span>{$t("settings.presetName")}</span>
+                <input
+                  bind:value={presetName}
+                  placeholder={$t("settings.presetName")}
+                  spellcheck="false"
+                />
+              </label>
+              <p class="hint">{$t("settings.presetNewHint")}</p>
+            {:else if editingActive}
+              <p class="hint">
+                {$t("settings.presetEditingActive", {
+                  name: editingPresetName,
+                })}
+              </p>
+            {:else}
+              <p class="hint">
+                {$t("settings.presetEditing", { name: editingPresetName })}
+              </p>
+            {/if}
+            <p class="muted">{$t("settings.modelHint")}</p>
 
-        <div class="segmented" role="group" aria-label={$t("settings.model")}>
-          <button
-            type="button"
-            class:active={!manual}
-            onclick={() => {
-              if (manual) toggleManual();
-            }}
-            disabled={busy}
-          >
-            {$t("model.modeList")}
-          </button>
-          <button
-            type="button"
-            class:active={manual}
-            onclick={() => {
-              if (!manual) toggleManual();
-            }}
-            disabled={busy}
-          >
-            {$t("model.modeManual")}
-          </button>
-        </div>
+            <div class="segmented" role="group" aria-label={$t("settings.model")}>
+              <button
+                type="button"
+                class:active={!manual}
+                onclick={() => {
+                  if (manual) toggleManual();
+                }}
+                disabled={busy}
+              >
+                {$t("model.modeList")}
+              </button>
+              <button
+                type="button"
+                class:active={manual}
+                onclick={() => {
+                  if (!manual) toggleManual();
+                }}
+                disabled={busy}
+              >
+                {$t("model.modeManual")}
+              </button>
+            </div>
 
-        {#if manual}
-          <div class="manual-fields">
-            <label>
-              <span>{$t("wizard.model.protocol")}</span>
-              <select bind:value={providerKind}>
-                <option value="anthropic-compatible">
-                  {$t("wizard.model.anthropic")}
-                </option>
-                <option value="openai-compatible">
-                  {$t("wizard.model.openai")}
-                </option>
-              </select>
-            </label>
-            <label>
-              <span>{$t("wizard.model.baseUrl")}</span>
-              <input
-                bind:value={baseUrl}
+            {#if manual}
+              <div class="manual-fields">
+                <label>
+                  <span>{$t("wizard.model.protocol")}</span>
+                  <select bind:value={providerKind}>
+                    <option value="anthropic-compatible">
+                      {$t("wizard.model.anthropic")}
+                    </option>
+                    <option value="openai-compatible">
+                      {$t("wizard.model.openai")}
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  <span>{$t("wizard.model.baseUrl")}</span>
+                  <input
+                    bind:value={baseUrl}
                
-                placeholder={$t("wizard.model.baseUrlPlaceholder")}
-                spellcheck="false"
-              />
-            </label>
-            <label>
-              <span>{$t("wizard.model.model")}</span>
-              <input
-                bind:value={modelName}
+                    placeholder={$t("wizard.model.baseUrlPlaceholder")}
+                    spellcheck="false"
+                  />
+                </label>
+                <label>
+                  <span>{$t("wizard.model.model")}</span>
+                  <input
+                    bind:value={modelName}
 
-                placeholder={$t("wizard.model.modelPlaceholder")}
-                spellcheck="false"
-              />
-            </label>
-            <label>
-              <span>{$t("wizard.model.context")}</span>
-              <input
-                bind:value={manualContext}
-                placeholder={$t("wizard.model.contextPlaceholder")}
-                inputmode="numeric"
-                spellcheck="false"
-              />
-            </label>
-            <label>
-              <span>{$t("settings.keySlot")}</span>
-              <input
-                bind:value={keySlot}
-                placeholder="custom"
-                spellcheck="false"
-              />
-            </label>
-            <label>
-              <span>{$t("settings.search")}</span>
-              <input
-                bind:value={searchUrl}
+                    placeholder={$t("wizard.model.modelPlaceholder")}
+                    spellcheck="false"
+                  />
+                </label>
+                <label>
+                  <span>{$t("wizard.model.context")}</span>
+                  <input
+                    bind:value={manualContext}
+                    placeholder={$t("wizard.model.contextPlaceholder")}
+                    inputmode="numeric"
+                    spellcheck="false"
+                  />
+                </label>
+                <label>
+                  <span>{$t("settings.keySlot")}</span>
+                  <input
+                    bind:value={keySlot}
+                    placeholder="custom"
+                    spellcheck="false"
+                  />
+                </label>
+                <label>
+                  <span>{$t("settings.search")}</span>
+                  <input
+                    bind:value={searchUrl}
                
-                placeholder={$t("settings.searchPlaceholder")}
-                spellcheck="false"
+                    placeholder={$t("settings.searchPlaceholder")}
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+              <p class="hint">{$t("settings.searchHint")}</p>
+            {:else}
+              <ModelPicker
+                catalog={catalog}
+                loading={catalogLoading}
+                refreshing={catalogRefreshing}
+                error={catalogError}
+                selectedProviderId={selectedProviderId}
+                selectedModelId={selectedModelId}
+                onSelect={choose}
+                onRefresh={() => loadCatalog(true)}
               />
-            </label>
-          </div>
-          <p class="hint">{$t("settings.searchHint")}</p>
-        {:else}
-          <ModelPicker
-            catalog={catalog}
-            loading={catalogLoading}
-            refreshing={catalogRefreshing}
-            error={catalogError}
-            selectedProviderId={selectedProviderId}
-            selectedModelId={selectedModelId}
-            onSelect={choose}
-            onRefresh={() => loadCatalog(true)}
-          />
-        {/if}
+            {/if}
 
-        <label>
-          <span>{$t("settings.key")}</span>
-          <div class="key-row">
-            <input
-              type={revealKey ? "text" : "password"}
-              value={shownKey}
-              oninput={(event) => (keyDraft = event.currentTarget.value)}
-              placeholder={hasKeyForSelection
-                ? $t("settings.keySaved")
-                : $t("wizard.key.placeholder")}
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button
-              class="icon key-eye"
-              type="button"
-              onclick={() => void toggleReveal()}
-              disabled={!hasKeyForSelection && !draftKey}
-              title={revealKey ? $t("wizard.key.hide") : $t("wizard.key.show")}
-              aria-label={revealKey
-                ? $t("wizard.key.hide")
-                : $t("wizard.key.show")}
-              aria-pressed={revealKey}
-            >
-              {#if revealKey}
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
+            <label>
+              <span>{$t("settings.key")}</span>
+              <div class="key-row">
+                <input
+                  type={revealKey ? "text" : "password"}
+                  value={shownKey}
+                  oninput={(event) => (keyDraft = event.currentTarget.value)}
+                  placeholder={hasKeyForSelection
+                    ? $t("settings.keySaved")
+                    : $t("wizard.key.placeholder")}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  class="icon key-eye"
+                  type="button"
+                  onclick={() => void toggleReveal()}
+                  disabled={!hasKeyForSelection && !draftKey}
+                  title={revealKey ? $t("wizard.key.hide") : $t("wizard.key.show")}
+                  aria-label={revealKey
+                    ? $t("wizard.key.hide")
+                    : $t("wizard.key.show")}
+                  aria-pressed={revealKey}
                 >
-                  <path
-                    d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a20.3 20.3 0 0 1 5.06-5.94"
-                  />
-                  <path
-                    d="M9.9 4.24A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a20.4 20.4 0 0 1-3.17 4.44"
-                  />
-                  <path d="M1 1l22 22" />
-                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-                </svg>
+                  {#if revealKey}
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a20.3 20.3 0 0 1 5.06-5.94"
+                      />
+                      <path
+                        d="M9.9 4.24A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a20.4 20.4 0 0 1-3.17 4.44"
+                      />
+                      <path d="M1 1l22 22" />
+                      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                    </svg>
+                  {:else}
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  {/if}
+                </button>
+              </div>
+            </label>
+            {#if hasKeyForSelection}
+              <p class="hint">{$t("settings.keySavedHint")}</p>
+            {/if}
+            {#if manual}
+              <p class="hint">{$t("settings.keyLocalHint")}</p>
+            {/if}
+
+            <div class="preset-editor-foot">
+              {#if creating}
+                <button
+                  class="primary"
+                  onclick={createPreset}
+                  disabled={busy ||
+                    loading ||
+                    !presetName.trim() ||
+                    (!manual && !selectedProvider)}
+                >
+                  {$t("settings.presetCreate")}
+                </button>
               {:else}
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
+                <button
+                  class="primary"
+                  onclick={save}
+                  disabled={busy ||
+                    loading ||
+                    !dirty ||
+                    (!manual && !selectedProvider)}
                 >
-                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
+                  {busy
+                    ? editingActive && phase === "reconnecting"
+                      ? $t("settings.reconnecting")
+                      : $t("settings.saving")
+                    : editingActive
+                      ? $t("settings.save")
+                      : $t("settings.presetSaveChanges")}
+                </button>
               {/if}
-            </button>
+            </div>
           </div>
-        </label>
-        {#if hasKeyForSelection}
-          <p class="hint">{$t("settings.keySavedHint")}</p>
-        {/if}
-        {#if manual}
-          <p class="hint">{$t("settings.keyLocalHint")}</p>
         {/if}
       </section>
 
@@ -1023,17 +1131,6 @@
 
     <div class="settings-foot">
       <button class="link" onclick={onClose}>{$t("settings.close")}</button>
-      <button
-        class="primary"
-        onclick={save}
-        disabled={busy || loading || !dirty || (!manual && !selectedProvider)}
-      >
-        {busy
-          ? phase === "reconnecting"
-            ? $t("settings.reconnecting")
-            : $t("settings.saving")
-          : $t("settings.save")}
-      </button>
     </div>
   </div>
 </div>

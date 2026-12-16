@@ -3327,3 +3327,20 @@ set closes that gap.
 - ADR 0091. `cargo test` in `desktop/src-tauri` 113 passed, `svelte-check` 0
   errors, vitest 111 passed, release build with `custom-protocol`. Not seen in
   a running window.
+
+## 2026-12-16 — settings nests a preset's connection under the preset
+
+- The presets section has two levels: the list plus a `新建预设` button, and a
+  card nested under it that holds one preset's connection (model, key, search
+  URL) with its own save button. Clicking a row opens its card; `收起` closes
+  it.
+- `新建预设` opens the card empty: name, connection fields, then `创建`
+  (`add_preset`). Nothing is written until Create runs; the new preset is not
+  made active, and the card then edits it like any other preset.
+- The save path is unchanged (ADR 0091): editing the active preset saves and
+  reconnects; another preset is saved in place with `save_preset_connection`.
+  The panel footer keeps only `关闭`.
+- Deleting the preset open in the card closes the card.
+- ADR 0092. `cargo test` in `desktop/src-tauri` 113 passed, `svelte-check` 0
+  errors, vitest 112 passed, release build with `custom-protocol`. Not seen in
+  a running window.

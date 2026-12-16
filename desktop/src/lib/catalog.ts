@@ -21,10 +21,11 @@ export function findSelection(
 }
 
 /// Prefers the saved model. With `allowDefault`, a first run falls back to the
-/// first model of the default provider.
+/// first model of the default provider. A preset that is being created has no
+/// saved connection yet: it passes empty ids and gets that default.
 export function defaultSelection(
   catalog: ModelCatalog,
-  setup: SetupState,
+  setup: Pick<SetupState, "providerId" | "model">,
   allowDefault = true,
 ): ModelRow | null {
   const exact = findSelection(catalog, setup.providerId, setup.model);

@@ -103,6 +103,12 @@ describe("catalog helpers", () => {
     ).toBeNull();
   });
 
+  it("gives a preset that is being created the default model", () => {
+    expect(
+      defaultSelection(catalog, { providerId: "", model: "" })?.model.id,
+    ).toBe("deepseek-flash");
+  });
+
   it("filters by provider and query", () => {
     expect(modelsFor(catalog, "all", "claude")).toHaveLength(1);
     expect(modelsFor(catalog, "deepseek", "")).toHaveLength(1);
