@@ -79,6 +79,59 @@ export function saveModel(
   });
 }
 
+/// Edits one preset's connection without switching to it (ADR 0091): the list
+/// row changes, the running connection stays unless this preset is the active
+/// one.
+export function savePresetConnection(
+  id: string,
+  provider: string,
+  providerId: string,
+  providerName: string,
+  baseUrl: string,
+  model: string,
+  context: number | null,
+  keySlot: string | null = null,
+  searchUrl: string | null = null,
+): Promise<void> {
+  return invoke("save_preset_connection", {
+    id,
+    provider,
+    providerId,
+    providerName,
+    baseUrl,
+    model,
+    context,
+    keySlot,
+    searchUrl,
+  });
+}
+
+/// Adds a preset from the connection the settings describe. It is not made
+/// active; the new preset's id comes back so the panel can open it for editing.
+export function addPreset(
+  name: string,
+  provider: string,
+  providerId: string,
+  providerName: string,
+  baseUrl: string,
+  model: string,
+  context: number | null,
+  keySlot: string | null = null,
+  searchUrl: string | null = null,
+): Promise<string> {
+  return invoke("add_preset", {
+    name,
+    provider,
+    providerId,
+    providerName,
+    baseUrl,
+    model,
+    context,
+    keySlot,
+    searchUrl,
+  });
+}
+
 export function savePreset(name: string): Promise<void> {
   return invoke("save_preset", { name });
 }

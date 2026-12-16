@@ -3310,3 +3310,20 @@ set closes that gap.
   errors, vitest 111 passed, release build with `custom-protocol`. Not seen in
   a running window.
 
+## 2026-12-16 — a preset row in settings is configured, not selected
+
+- Clicking a preset in the settings panel now loads it into the form below
+  instead of applying it: no reconnect, the panel stays open. The row in the
+  form is marked `editing`; the row the window runs keeps the `active` badge.
+- Save writes into the preset being edited (`save_preset_connection`). If that
+  preset is the active one the connection is updated and the workspace
+  reconnects (and the panel closes) as before; another preset is saved in
+  place, the panel stays open and says which preset took the change.
+- "Save as a new preset" stores the form's values under the typed name
+  (`add_preset`), does not make it active, and opens it for editing. The
+  status bar's preset menu stays the way to switch the running connection.
+- A preset whose model the catalog dropped opens in the manual fields with its
+  own address and key slot instead of another catalog model.
+- ADR 0091. `cargo test` in `desktop/src-tauri` 113 passed, `svelte-check` 0
+  errors, vitest 111 passed, release build with `custom-protocol`. Not seen in
+  a running window.

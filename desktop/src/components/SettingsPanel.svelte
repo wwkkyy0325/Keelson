@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    applyPreset,
+    addPreset,
     buildId,
     deletePreset,
     modelCatalog,
@@ -11,13 +11,18 @@
     saveKey,
     saveLocale,
     saveModel,
-    savePreset,
+    savePresetConnection,
     setupState,
   } from "../lib/api";
   import { defaultSelection, findSelection, type ModelRow } from "../lib/catalog";
   import { locale, t } from "../lib/i18n";
   import { perf, type PerfReport } from "../lib/perf";
-  import type { ModelCatalog, RecordPaths, SetupState } from "../lib/protocol";
+  import type {
+    ModelCatalog,
+    Preset,
+    RecordPaths,
+    SetupState,
+  } from "../lib/protocol";
   import ModelPicker from "./ModelPicker.svelte";
 
   let {
@@ -63,6 +68,12 @@
   let keySlot = $state("");
   /// The name typed for "save this connection as a preset".
   let presetName = $state("");
+  /// Which preset the form edits (ADR 0091). Clicking a row in the list opens
+  /// that preset here; it does not switch what the window runs.
+  let editPresetId = $state<string | null>(null);
+  /// The last "saved into this preset" line: a save that did not switch the
+  /// connection should not be silent.
+  let notice = $state<string | null>(null);
   /// What the key field holds now. `null` means untouched: the field is empty
   /// while hidden and shows the stored key once the eye toggle reveals it.
   let keyDraft = $state<string | null>(null);
@@ -154,6 +165,15 @@
   let activePresetName = $derived(
     presets.find((preset) => preset.id === activePreset)?.name ?? "",
   );
+  /// The preset the form edits, which may be a different one from the active
+  /// preset: editing a preset is not switching to it (ADR 0091).
+  let editingPreset = $derived(
+    presets.find((preset) => preset.id === editPresetId) ?? null,
+  );
+  let editingPresetName = $derived(editingPreset?.name ?? "");
+  let editingActive = $derived(
+    editingPreset !== null && editingPreset.id === activePreset,
+  );
   let draftKey = $derived((keyDraft ?? "").trim());
   let shownKey = $derived(keyDraft ?? (revealKey ? (storedKey ?? "") : ""));
 
@@ -210,6 +230,9 @@
         "设置加载超时；请关闭后重试",
       );
       setup = state;
+      // The form opens on the preset the window runs; another one is edited by
+      // clicking its row in the list (ADR 0091).
+      editPresetId = state.activePreset;
       // A custom endpoint is not in the catalog; keep the manual form open
       // instead of silently showing the catalog's default provider. A saved
       // manual endpoint alone is not enough: the current connection may have
@@ -398,8 +421,26 @@
     }
   }
 
+  /// Writes a typed key draft into its slot and moves the panel's own record of
+  /// the keychain along with it. The draft is then what the keychain holds, so
+  /// the eye keeps showing it if a reconnect below fails.
+  async function storeDraftKey(): Promise<void> {
+    if (!draftKey) return;
+    await saveKey(draftKey, activeKeySlot);
+    if (setup) {
+      setup.hasKey = true;
+      setup.keyProvider = activeKeySlot;
+      if (!setup.keyProviders.includes(activeKeySlot)) {
+        setup.keyProviders = [...setup.keyProviders, activeKeySlot];
+      }
+    }
+    storedKey = draftKey;
+    keyDraft = null;
+  }
+
   async function save(): Promise<void> {
     error = null;
+    notice = null;
     if (!manual && !selectedProvider) {
       error = $t("wizard.error.select");
       return;
@@ -418,32 +459,47 @@
         : $t("settings.error.key");
       return;
     }
+    const snapshot: FormSnapshot = {
+      kind: activeProviderKind,
+      providerId: activeProviderId,
+      baseUrl: activeBaseUrl,
+      model: activeModel,
+      context: manual ? manualContextValue() : (selectedModel?.context ?? null),
+      searchUrl: searchUrl.trim(),
+    };
+    // A preset other than the one the window runs is edited in place: the save
+    // writes into it, the panel stays open, nothing reconnects (ADR 0091).
+    const other = editingPreset && !editingActive ? editingPreset : null;
     busy = true;
     phase = "saving";
     try {
-      if (draftKey) {
-        await saveKey(draftKey, activeKeySlot);
-        if (setup) {
-          setup.hasKey = true;
-          setup.keyProvider = activeKeySlot;
-          if (!setup.keyProviders.includes(activeKeySlot)) {
-            setup.keyProviders = [...setup.keyProviders, activeKeySlot];
-          }
-        }
-        // The draft is now what the keychain holds, so the eye keeps showing
-        // it if the reconnect below fails and the panel stays open.
-        storedKey = draftKey;
-        keyDraft = null;
+      await storeDraftKey();
+      if (other) {
+        await savePresetConnection(
+          other.id,
+          snapshot.kind,
+          snapshot.providerId,
+          activeProviderName,
+          snapshot.baseUrl,
+          snapshot.model,
+          snapshot.context,
+          activeKeySlot,
+          snapshot.searchUrl,
+        );
+        saved = snapshot;
+        await refreshPresets();
+        notice = other.name;
+        return;
       }
       await saveModel(
-        activeProviderKind,
-        activeProviderId,
+        snapshot.kind,
+        snapshot.providerId,
         activeProviderName,
-        activeBaseUrl,
-        activeModel,
-        manual ? manualContextValue() : (selectedModel?.context ?? null),
+        snapshot.baseUrl,
+        snapshot.model,
+        snapshot.context,
         activeKeySlot,
-        searchUrl.trim(),
+        snapshot.searchUrl,
       );
       pendingApply = true;
       phase = "reconnecting";
@@ -452,14 +508,7 @@
         error = reconnectError;
         return;
       }
-      saved = {
-        kind: activeProviderKind,
-        providerId: activeProviderId,
-        baseUrl: activeBaseUrl,
-        model: activeModel,
-        context: manual ? manualContextValue() : (selectedModel?.context ?? null),
-        searchUrl: searchUrl.trim(),
-      };
+      saved = snapshot;
       pendingApply = false;
       onClose();
     } catch (cause) {
@@ -470,59 +519,114 @@
     }
   }
 
-  /// The preset list lives in the config, so it is re-read after every
-  /// change instead of being mirrored here.
-  async function refreshPresets(): Promise<void> {
+  /// The preset list lives in the config, so it is re-read after every change
+  /// instead of being mirrored here.
+  async function refreshPresets(): Promise<SetupState | null> {
     const state = await setupState();
-    if (!setup) return;
+    if (!setup) return state;
     setup.presets = state.presets;
     setup.activePreset = state.activePreset;
+    return state;
   }
 
+  /// Stores the form as a new preset and opens it for editing. The list gains a
+  /// row; the running connection stays where it was (ADR 0091).
   async function createPreset(): Promise<void> {
     error = null;
+    notice = null;
     if (!presetName.trim()) {
       error = $t("settings.presetName");
       return;
     }
+    if (!activeBaseUrl.trim() || !activeModel.trim()) {
+      error = $t("wizard.error.model");
+      return;
+    }
+    busy = true;
     try {
-      await savePreset(presetName.trim());
+      await storeDraftKey();
+      const id = await addPreset(
+        presetName.trim(),
+        activeProviderKind,
+        activeProviderId,
+        activeProviderName,
+        activeBaseUrl,
+        activeModel,
+        manual ? manualContextValue() : (selectedModel?.context ?? null),
+        activeKeySlot,
+        searchUrl.trim(),
+      );
       presetName = "";
-      await refreshPresets();
+      const state = await refreshPresets();
+      const created = state?.presets.find((preset) => preset.id === id) ?? null;
+      if (created) editPreset(created);
     } catch (cause) {
       error = $t("wizard.error.save", { message: errText(cause) });
+    } finally {
+      busy = false;
     }
   }
 
   async function removePreset(id: string): Promise<void> {
     error = null;
+    notice = null;
     try {
       await deletePreset(id);
-      await refreshPresets();
+      const state = await refreshPresets();
+      // The form cannot keep editing a preset that is gone: open the one the
+      // window runs, or none, which lets a save store the form as a new one.
+      if (editPresetId === id) {
+        const next =
+          state?.presets.find((preset) => preset.id === state.activePreset) ??
+          null;
+        if (next) editPreset(next);
+        else editPresetId = null;
+      }
     } catch (cause) {
       error = $t("wizard.error.save", { message: errText(cause) });
     }
   }
 
-  /// Switching from the settings page closes it, the same way Save does.
-  async function usePreset(id: string): Promise<void> {
+  /// Opens a preset in the form. Clicking a row in the list configures that
+  /// preset; the status bar's preset menu is what switches the connection
+  /// (ADR 0091).
+  function editPreset(preset: Preset): void {
     error = null;
-    busy = true;
-    phase = "reconnecting";
-    try {
-      await applyPreset(id);
-      const reconnectError = await onReconnect();
-      if (reconnectError) {
-        error = reconnectError;
-        return;
-      }
-      onClose();
-    } catch (cause) {
-      error = $t("wizard.error.save", { message: errText(cause) });
-    } finally {
-      busy = false;
-      phase = "idle";
+    notice = null;
+    editPresetId = preset.id;
+    searchUrl = preset.searchUrl ?? "";
+    const context = preset.modelContext ? String(preset.modelContext) : "";
+    // A catalog provider stays a catalog provider while the catalog still lists
+    // its model; a manual endpoint, or a model the catalog dropped, opens in
+    // the manual fields so what is on screen is the preset's own values.
+    const row =
+      preset.providerId !== "custom" && catalog
+        ? findSelection(catalog, preset.providerId, preset.model)
+        : null;
+    if (row) {
+      choose(row);
+      manualContext = context;
+      keySlot = preset.keySlot ?? preset.providerId;
+    } else {
+      manual = true;
+      providerKind = preset.provider;
+      baseUrl = preset.baseUrl;
+      modelName = preset.model;
+      manualContext = context;
+      keySlot =
+        preset.keySlot ??
+        (preset.providerId === "custom" ? "custom" : preset.providerId);
     }
+    // The baseline Save compares against is what the form now says, so opening
+    // a preset is not an edit.
+    saved = {
+      kind: activeProviderKind,
+      providerId: activeProviderId,
+      baseUrl: activeBaseUrl,
+      model: activeModel,
+      context: manual ? manualContextValue() : (selectedModel?.context ?? null),
+      searchUrl: searchUrl.trim(),
+    };
   }
 
   function errText(cause: unknown): string {
@@ -561,6 +665,16 @@
             {$t("settings.presetsActive", { name: activePresetName })}
           </p>
         {/if}
+        {#if editingPresetName}
+          <p class="hint">
+            {editingActive
+              ? $t("settings.presetEditingActive", { name: editingPresetName })
+              : $t("settings.presetEditing", { name: editingPresetName })}
+          </p>
+        {/if}
+        {#if notice}
+          <p class="hint">{$t("settings.presetSaved", { name: notice })}</p>
+        {/if}
         {#if presets.length === 0}
           <p class="hint">{$t("settings.presetsEmpty")}</p>
         {:else}
@@ -570,10 +684,19 @@
                 <button
                   class="preset-main"
                   class:active={preset.id === activePreset}
-                  onclick={() => usePreset(preset.id)}
+                  class:editing={preset.id === editPresetId}
+                  onclick={() => editPreset(preset)}
                   disabled={busy}
+                  aria-pressed={preset.id === editPresetId}
                 >
-                  <strong>{preset.name}</strong>
+                  <strong>
+                    {preset.name}
+                    {#if preset.id === activePreset}
+                      <em class="preset-badge">
+                        {$t("settings.presetActiveBadge")}
+                      </em>
+                    {/if}
+                  </strong>
                   <span>
                     {preset.rig} · {preset.providerName || preset.provider}
                     {preset.model}

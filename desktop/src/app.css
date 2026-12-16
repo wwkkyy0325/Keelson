@@ -346,6 +346,24 @@ pre {
   border-color: var(--accent);
 }
 
+/* The preset the form edits; it may not be the one the window runs. */
+.preset-main.editing {
+  background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.preset-badge {
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #10141b;
+  font-size: 0.64rem;
+  font-style: normal;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
 .preset-main strong {
   font-size: 0.84rem;
 }

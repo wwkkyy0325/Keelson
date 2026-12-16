@@ -915,59 +915,24 @@ pub fn save_model(
     key_slot: Option<String>,
     search_url: Option<String>,
 ) -> Result<(), String> {
-    if !matches!(
-        provider.as_str(),
-        "anthropic-compatible" | "anthropic" | "openai-compatible" | "openai"
-    ) {
-        return Err(format!("未知的模型提供方 `{provider}`"));
-    }
-    if base_url.trim().is_empty() || model.trim().is_empty() {
-        return Err("接口地址和模型名不能为空".to_owned());
-    }
-    if provider_id.trim().is_empty() {
-        return Err("提供方不能为空".to_owned());
-    }
+    let connection = checked_connection(
+        provider,
+        provider_id,
+        provider_name,
+        base_url,
+        model,
+        context,
+        key_slot,
+        search_url,
+    )?;
     let mut config = state
         .config
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    config.provider = provider;
-    config.provider_id = provider_id.trim().to_owned();
-    config.provider_name = provider_name.trim().to_owned();
-    config.base_url = base_url.trim().to_owned();
-    config.model = model.trim().to_owned();
-    config.model_context = context.filter(|value| *value > 0);
-    // An empty slot means "use the provider id", which is what every catalog
-    // provider does; a manual endpoint may name its own slot so two
-    // self-hosted services keep their keys apart.
-    config.key_slot = key_slot
-        .map(|slot| slot.trim().to_owned())
-        .filter(|slot| !slot.is_empty());
-    // `Some("")` clears the setting; `None` leaves it as it was, so a caller
-    // that does not own the field (the wizard) cannot erase it.
-    if let Some(url) = search_url.map(|url| url.trim().to_owned()) {
-        if !url.is_empty() {
-            let parsed = reqwest::Url::parse(&url)
-                .map_err(|error| format!("搜索服务地址不合法：{error}"))?;
-            if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-                return Err("搜索服务地址必须是 http(s) URL".to_owned());
-            }
-            config.search_url = Some(url);
-        } else {
-            config.search_url = None;
-        }
-    }
+    apply_connection(&mut config, &connection);
     // Presets hold the API settings; a save lands in the one that is active
     // (ADR 0089).
     store_connection_in_preset(&mut config);
-    if config.provider_id == "custom" {
-        config.manual = Some(config::ManualEndpoint {
-            provider: config.provider.clone(),
-            base_url: config.base_url.clone(),
-            model: config.model.clone(),
-            context: config.model_context,
-        });
-    }
     config::save_config(&config)
 }
 
@@ -1856,6 +1821,152 @@ fn copy_preset(config: &mut config::DesktopConfig, preset: &config::Preset, slot
     config.active_preset = Some(preset.id.clone());
 }
 
+/// The connection fields a preset owns (ADR 0089). Held together so one save
+/// can replace them in the live config, in one preset, or in both without
+/// repeating the copy.
+struct ApiConnection {
+    provider: String,
+    provider_id: String,
+    provider_name: String,
+    base_url: String,
+    model: String,
+    model_context: Option<u32>,
+    key_slot: Option<String>,
+    /// `None` leaves the saved search URL alone; `Some(None)` clears it.
+    search_url: Option<Option<String>>,
+}
+
+impl ApiConnection {
+    fn of(config: &config::DesktopConfig) -> ApiConnection {
+        ApiConnection {
+            provider: config.provider.clone(),
+            provider_id: config.provider_id.clone(),
+            provider_name: config.provider_name.clone(),
+            base_url: config.base_url.clone(),
+            model: config.model.clone(),
+            model_context: config.model_context,
+            key_slot: config.key_slot.clone(),
+            search_url: Some(config.search_url.clone()),
+        }
+    }
+}
+
+/// Validates and normalises the arguments every connection save carries.
+#[allow(clippy::too_many_arguments)]
+fn checked_connection(
+    provider: String,
+    provider_id: String,
+    provider_name: String,
+    base_url: String,
+    model: String,
+    context: Option<u32>,
+    key_slot: Option<String>,
+    search_url: Option<String>,
+) -> Result<ApiConnection, String> {
+    if !matches!(
+        provider.as_str(),
+        "anthropic-compatible" | "anthropic" | "openai-compatible" | "openai"
+    ) {
+        return Err(format!("未知的模型提供方 `{provider}`"));
+    }
+    if base_url.trim().is_empty() || model.trim().is_empty() {
+        return Err("接口地址和模型名不能为空".to_owned());
+    }
+    if provider_id.trim().is_empty() {
+        return Err("提供方不能为空".to_owned());
+    }
+    // An empty slot means "use the provider id", which is what every catalog
+    // provider does; a manual endpoint may name its own slot so two
+    // self-hosted services keep their keys apart.
+    let key_slot = key_slot
+        .map(|slot| slot.trim().to_owned())
+        .filter(|slot| !slot.is_empty());
+    // `Some("")` clears the setting; `None` leaves it as it was, so a caller
+    // that does not own the field (the wizard) cannot erase it.
+    let search_url = match search_url.map(|url| url.trim().to_owned()) {
+        None => None,
+        Some(url) if url.is_empty() => Some(None),
+        Some(url) => {
+            let parsed = reqwest::Url::parse(&url)
+                .map_err(|error| format!("搜索服务地址不合法：{error}"))?;
+            if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+                return Err("搜索服务地址必须是 http(s) URL".to_owned());
+            }
+            Some(Some(url))
+        }
+    };
+    Ok(ApiConnection {
+        provider,
+        provider_id: provider_id.trim().to_owned(),
+        provider_name: provider_name.trim().to_owned(),
+        base_url: base_url.trim().to_owned(),
+        model: model.trim().to_owned(),
+        model_context: context.filter(|value| *value > 0),
+        key_slot,
+        search_url,
+    })
+}
+
+/// Copies a connection into the live fields, which is what the next
+/// conversation runs on.
+fn apply_connection(config: &mut config::DesktopConfig, connection: &ApiConnection) {
+    config.provider = connection.provider.clone();
+    config.provider_id = connection.provider_id.clone();
+    config.provider_name = connection.provider_name.clone();
+    config.base_url = connection.base_url.clone();
+    config.model = connection.model.clone();
+    config.model_context = connection.model_context;
+    config.key_slot = connection.key_slot.clone();
+    if let Some(url) = &connection.search_url {
+        config.search_url = url.clone();
+    }
+    if config.provider_id == "custom" {
+        config.manual = Some(config::ManualEndpoint {
+            provider: config.provider.clone(),
+            base_url: config.base_url.clone(),
+            model: config.model.clone(),
+            context: config.model_context,
+        });
+    }
+}
+
+/// Replaces the connection fields of one preset. The name, rig and permission
+/// stay: those belong to the preset, not to the connection form (ADR 0089).
+fn write_preset_connection(preset: &mut config::Preset, connection: &ApiConnection) {
+    preset.provider = connection.provider.clone();
+    preset.provider_id = connection.provider_id.clone();
+    preset.provider_name = connection.provider_name.clone();
+    preset.base_url = connection.base_url.clone();
+    preset.model = connection.model.clone();
+    preset.model_context = connection.model_context;
+    preset.key_slot = connection.key_slot.clone();
+    if let Some(url) = &connection.search_url {
+        preset.search_url = url.clone();
+    }
+}
+
+/// Writes a connection into the preset with this id. Editing a preset is not
+/// switching to it (ADR 0091): the live connection is replaced only when this
+/// preset is the active one, because then the form is editing what runs. The
+/// bool says which of the two happened.
+fn store_connection_in_preset_id(
+    config: &mut config::DesktopConfig,
+    id: &str,
+    connection: &ApiConnection,
+) -> Result<bool, String> {
+    let active = config.active_preset.as_deref() == Some(id);
+    let index = config
+        .presets
+        .iter()
+        .position(|preset| preset.id == id)
+        .ok_or_else(|| "找不到这个预设".to_owned())?;
+    write_preset_connection(&mut config.presets[index], connection);
+    if active {
+        apply_connection(config, connection);
+    }
+    Ok(active)
+}
+
 /// Writes the connection the settings describe into the preset it belongs to.
 ///
 /// Presets are the container for every API setting (ADR 0089): saving a
@@ -1892,23 +2003,9 @@ fn store_connection_in_preset(config: &mut config::DesktopConfig) -> String {
             id
         }
     };
-    let provider = config.provider.clone();
-    let provider_id = config.provider_id.clone();
-    let provider_name = config.provider_name.clone();
-    let base_url = config.base_url.clone();
-    let model = config.model.clone();
-    let model_context = config.model_context;
-    let key_slot = config.key_slot.clone();
-    let search_url = config.search_url.clone();
+    let connection = ApiConnection::of(config);
     if let Some(preset) = config.presets.iter_mut().find(|preset| preset.id == id) {
-        preset.provider = provider;
-        preset.provider_id = provider_id;
-        preset.provider_name = provider_name;
-        preset.base_url = base_url;
-        preset.model = model;
-        preset.model_context = model_context;
-        preset.key_slot = key_slot;
-        preset.search_url = search_url;
+        write_preset_connection(preset, &connection);
     }
     config.active_preset = Some(id.clone());
     id
@@ -1961,6 +2058,103 @@ pub fn delete_preset(state: State<'_, SharedState>, id: String) -> Result<(), St
         config.active_preset = None;
     }
     config::save_config(&config)
+}
+
+/// Edits one preset's connection without switching to it (ADR 0091). The
+/// name, the rig and the permission stay with the preset. When the preset is
+/// the active one the live connection follows, so the next turn runs what the
+/// form says.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn save_preset_connection(
+    state: State<'_, SharedState>,
+    id: String,
+    provider: String,
+    provider_id: String,
+    provider_name: String,
+    base_url: String,
+    model: String,
+    context: Option<u32>,
+    key_slot: Option<String>,
+    search_url: Option<String>,
+) -> Result<(), String> {
+    let connection = checked_connection(
+        provider,
+        provider_id,
+        provider_name,
+        base_url,
+        model,
+        context,
+        key_slot,
+        search_url,
+    )?;
+    let mut config = state
+        .config
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store_connection_in_preset_id(&mut config, &id, &connection)?;
+    config::save_config(&config)
+}
+
+/// Adds a preset from the connection the settings describe. It is not made
+/// active: the list gains a row and the running connection stays (ADR 0091).
+/// The new id comes back so the panel can open it for editing.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn add_preset(
+    state: State<'_, SharedState>,
+    name: String,
+    provider: String,
+    provider_id: String,
+    provider_name: String,
+    base_url: String,
+    model: String,
+    context: Option<u32>,
+    key_slot: Option<String>,
+    search_url: Option<String>,
+) -> Result<String, String> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err("预设名不能为空".to_owned());
+    }
+    let connection = checked_connection(
+        provider,
+        provider_id,
+        provider_name,
+        base_url,
+        model,
+        context,
+        key_slot,
+        search_url,
+    )?;
+    let mut config = state
+        .config
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if config.presets.iter().any(|preset| preset.name == name) {
+        return Err(format!("已经有一个叫 `{name}` 的预设；换个名字，或点它再改"));
+    }
+    let id = new_preset_id();
+    let rig = chosen_rig(&config, rig_name_for(&config.provider));
+    let permission = config.permission.clone();
+    let mut preset = config::Preset {
+        id: id.clone(),
+        name,
+        rig,
+        provider: String::new(),
+        provider_id: String::new(),
+        provider_name: String::new(),
+        base_url: String::new(),
+        model: String::new(),
+        model_context: None,
+        key_slot: None,
+        permission,
+        search_url: None,
+    };
+    write_preset_connection(&mut preset, &connection);
+    config.presets.push(preset);
+    config::save_config(&config)?;
+    Ok(id)
 }
 
 fn rig_name_for(_provider: &str) -> &'static str {
@@ -3133,8 +3327,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        collect_tree, copy_attachment, copy_folder, copy_preset, drain_deltas, rig_dirs,
-        rig_for_session, store_connection_in_preset, DELTA_FLUSH_BYTES,
+        checked_connection, collect_tree, copy_attachment, copy_folder, copy_preset,
+        drain_deltas, rig_dirs, rig_for_session, store_connection_in_preset,
+        store_connection_in_preset_id, DELTA_FLUSH_BYTES,
     };
     use crate::config::{DesktopConfig, Preset};
     use crate::sessions::SessionMeta;
@@ -3512,6 +3707,111 @@ mod tests {
             .find(|entry| entry.id == id)
             .expect("the preset it just made");
         assert_eq!(saved.name, "DeepSeek deepseek-chat 2");
+    }
+
+    /// Editing a preset in Settings is configuring it, not switching to it
+    /// (ADR 0091): the list row changes and the running connection does not.
+    #[test]
+    fn editing_another_preset_leaves_the_live_connection_alone() {
+        let mut config = DesktopConfig {
+            provider: "openai-compatible".to_owned(),
+            provider_id: "deepseek".to_owned(),
+            provider_name: "DeepSeek".to_owned(),
+            base_url: "https://api.deepseek.com".to_owned(),
+            model: "deepseek-chat".to_owned(),
+            active_preset: Some("p1".to_owned()),
+            presets: vec![preset("office-live")],
+            ..DesktopConfig::default()
+        };
+        let second = Preset {
+            id: "p2".to_owned(),
+            name: "二号".to_owned(),
+            search_url: Some("https://search.example".to_owned()),
+            ..preset("office-live")
+        };
+        config.presets.push(second);
+
+        let active = store_connection_in_preset_id(&mut config, "p2", &edited_connection())
+            .expect("the preset exists");
+
+        assert!(!active);
+        assert_eq!(config.active_preset.as_deref(), Some("p1"));
+        assert_eq!(config.model, "deepseek-chat");
+        assert_eq!(config.provider_id, "deepseek");
+        let edited = config
+            .presets
+            .iter()
+            .find(|entry| entry.id == "p2")
+            .expect("the edited preset");
+        assert_eq!(edited.model, "doubao-lite");
+        assert_eq!(edited.base_url, "https://ark.example/api/v4");
+        assert_eq!(edited.model_context, Some(32_768));
+        assert_eq!(edited.key_slot.as_deref(), Some("custom"));
+        // `Some("")` clears the search URL.
+        assert_eq!(edited.search_url, None);
+        assert_eq!(edited.name, "二号");
+        let running = config
+            .presets
+            .iter()
+            .find(|entry| entry.id == "p1")
+            .expect("the running preset");
+        assert_eq!(running.model, "doubao-pro");
+    }
+
+    #[test]
+    fn editing_the_active_preset_also_updates_the_live_connection() {
+        let mut config = DesktopConfig {
+            provider: "openai-compatible".to_owned(),
+            provider_id: "deepseek".to_owned(),
+            provider_name: "DeepSeek".to_owned(),
+            base_url: "https://api.deepseek.com".to_owned(),
+            model: "deepseek-chat".to_owned(),
+            active_preset: Some("p1".to_owned()),
+            presets: vec![preset("office-live")],
+            ..DesktopConfig::default()
+        };
+
+        let active = store_connection_in_preset_id(&mut config, "p1", &edited_connection())
+            .expect("the preset exists");
+
+        assert!(active);
+        assert_eq!(config.active_preset.as_deref(), Some("p1"));
+        assert_eq!(config.model, "doubao-lite");
+        assert_eq!(config.base_url, "https://ark.example/api/v4");
+        // A manual endpoint replacement also becomes the remembered one.
+        let manual = config.manual.expect("the manual endpoint");
+        assert_eq!(manual.model, "doubao-lite");
+    }
+
+    #[test]
+    fn editing_a_preset_that_is_gone_is_refused() {
+        let mut config = DesktopConfig {
+            model: "deepseek-chat".to_owned(),
+            active_preset: Some("p1".to_owned()),
+            presets: vec![preset("office-live")],
+            ..DesktopConfig::default()
+        };
+
+        let error = store_connection_in_preset_id(&mut config, "p9", &edited_connection())
+            .expect_err("no such preset");
+
+        assert!(error.contains("找不到"), "{error}");
+        assert_eq!(config.presets.len(), 1);
+        assert_eq!(config.model, "deepseek-chat");
+    }
+
+    fn edited_connection() -> super::ApiConnection {
+        checked_connection(
+            "openai-compatible".to_owned(),
+            "custom".to_owned(),
+            "Volcengine".to_owned(),
+            " https://ark.example/api/v4 ".to_owned(),
+            " doubao-lite ".to_owned(),
+            Some(32_768),
+            Some(" custom ".to_owned()),
+            Some(String::new()),
+        )
+        .expect("a valid connection")
     }
 
     #[tokio::test]

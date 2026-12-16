@@ -106,6 +106,8 @@ fn main() {
             commands::save_preset,
             commands::apply_preset,
             commands::delete_preset,
+            commands::save_preset_connection,
+            commands::add_preset,
             commands::save_locale,
             commands::complete_onboarding,
             commands::open_session,
