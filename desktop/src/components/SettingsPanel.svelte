@@ -304,6 +304,10 @@
         baseUrl = "";
         modelName = "";
       }
+      // A key slot belongs to the endpoint, not to the panel: entering the
+      // manual form from a catalog provider must not carry that provider's
+      // slot over, or a self-hosted key would overwrite the catalog one.
+      if (setup?.providerId !== "custom") keySlot = "custom";
       manual = true;
     }
     error = null;

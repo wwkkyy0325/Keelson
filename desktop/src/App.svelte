@@ -8,6 +8,7 @@
     listenToEvents,
     openSession,
     reopenSession,
+    sessionStatus,
     setupState,
   } from "./lib/api";
   import { openConversation, session } from "./lib/session-store";
@@ -222,9 +223,24 @@
       );
       openConversation(view);
       phase = "app";
-      return null;
     } catch (error) {
       return errText(error);
+    }
+    return switchStillPending();
+  }
+
+  /// A conversation with a turn or a background command in flight keeps its
+  /// engine (ADR 0039), so the setting is stored but not yet what the next
+  /// turn calls. The status line names the model the open engine runs, so a
+  /// model that differs from the saved setting is that engine: say so instead
+  /// of closing the panel as if the switch had taken (ADR 0089).
+  async function switchStillPending(): Promise<string | null> {
+    try {
+      const [status, saved] = await Promise.all([sessionStatus(), setupState()]);
+      if (!status.model || status.model === saved.model) return null;
+      return $t("app.switchPending");
+    } catch {
+      return null;
     }
   }
 
@@ -302,8 +318,8 @@
       workspace={$session.workspace}
       onClose={() => {
         showSettings = false;
-        // Saving a connection detaches it from its preset; the status bar's
-        // mark must follow.
+        // Saving a connection edits the active preset, so the status bar's
+        // mark and model must follow.
         void refreshSetup();
       }}
       onReconnect={reconnect}

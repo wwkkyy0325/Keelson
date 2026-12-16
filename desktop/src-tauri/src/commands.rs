@@ -929,9 +929,6 @@ pub fn save_model(
     config.key_slot = key_slot
         .map(|slot| slot.trim().to_owned())
         .filter(|slot| !slot.is_empty());
-    // Editing the connection by hand detaches it from the preset it came
-    // from; the menu must stop marking that preset as active.
-    config.active_preset = None;
     // `Some("")` clears the setting; `None` leaves it as it was, so a caller
     // that does not own the field (the wizard) cannot erase it.
     if let Some(url) = search_url.map(|url| url.trim().to_owned()) {
@@ -946,6 +943,9 @@ pub fn save_model(
             config.search_url = None;
         }
     }
+    // Presets hold the API settings; a save lands in the one that is active
+    // (ADR 0089).
+    store_connection_in_preset(&mut config);
     if config.provider_id == "custom" {
         config.manual = Some(config::ManualEndpoint {
             provider: config.provider.clone(),
@@ -1720,6 +1720,9 @@ pub fn save_rig(state: State<'_, SharedState>, name: String) -> Result<(), Strin
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     config.rig = name.to_owned();
+    if let Some(preset) = active_preset_mut(&mut config) {
+        preset.rig = name.to_owned();
+    }
     config::save_config(&config)
 }
 
@@ -1747,6 +1750,17 @@ pub fn save_preset(state: State<'_, SharedState>, name: String) -> Result<(), St
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let rig = chosen_rig(&config, rig_name_for(&config.provider));
     let existing = config.presets.iter().position(|preset| preset.name == name);
+    if let Some(index) = existing {
+        // Changing a preset is the connection Save, which edits the active one
+        // in place. This entry point adds one; overwriting a different preset
+        // only because the names match would drop its rig and permission
+        // without saying so.
+        if config.active_preset.as_deref() != Some(config.presets[index].id.as_str()) {
+            return Err(format!(
+                "已经有一个叫 `{name}` 的预设；换个名字，或先切到它再改"
+            ));
+        }
+    }
     let id = existing
         .map(|index| config.presets[index].id.clone())
         .unwrap_or_else(new_preset_id);
@@ -1828,6 +1842,100 @@ fn copy_preset(config: &mut config::DesktopConfig, preset: &config::Preset, slot
     config.active_preset = Some(preset.id.clone());
 }
 
+/// Writes the connection the settings describe into the preset it belongs to.
+///
+/// Presets are the container for every API setting (ADR 0089): saving a
+/// connection edits the active preset in place, and a connection that is in no
+/// preset yet (an install from before presets, a preset just deleted) becomes
+/// one, named after what it calls, instead of running outside the list.
+fn store_connection_in_preset(config: &mut config::DesktopConfig) -> String {
+    let known = config
+        .active_preset
+        .as_ref()
+        .filter(|id| config.presets.iter().any(|preset| &preset.id == *id))
+        .cloned();
+    let id = match known {
+        Some(id) => id,
+        None => {
+            let id = new_preset_id();
+            let name = unique_preset_name(config, &default_preset_name(config));
+            let rig = chosen_rig(config, rig_name_for(&config.provider));
+            let permission = config.permission.clone();
+            config.presets.push(config::Preset {
+                id: id.clone(),
+                name,
+                rig,
+                provider: String::new(),
+                provider_id: String::new(),
+                provider_name: String::new(),
+                base_url: String::new(),
+                model: String::new(),
+                model_context: None,
+                key_slot: None,
+                permission,
+                search_url: None,
+            });
+            id
+        }
+    };
+    let provider = config.provider.clone();
+    let provider_id = config.provider_id.clone();
+    let provider_name = config.provider_name.clone();
+    let base_url = config.base_url.clone();
+    let model = config.model.clone();
+    let model_context = config.model_context;
+    let key_slot = config.key_slot.clone();
+    let search_url = config.search_url.clone();
+    if let Some(preset) = config.presets.iter_mut().find(|preset| preset.id == id) {
+        preset.provider = provider;
+        preset.provider_id = provider_id;
+        preset.provider_name = provider_name;
+        preset.base_url = base_url;
+        preset.model = model;
+        preset.model_context = model_context;
+        preset.key_slot = key_slot;
+        preset.search_url = search_url;
+    }
+    config.active_preset = Some(id.clone());
+    id
+}
+
+/// `base`, or `base 2`, `base 3` … when another preset already has that name:
+/// the list is read by name, and two rows reading the same would be a guess.
+fn unique_preset_name(config: &config::DesktopConfig, base: &str) -> String {
+    let taken = |name: &str| config.presets.iter().any(|preset| preset.name == name);
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|index| format!("{base} {index}"))
+        .find(|name| !taken(name))
+        .expect("a free name is found within the range")
+}
+
+/// What a preset created by a save is called: the provider and the model, the
+/// two things the status bar already names.
+fn default_preset_name(config: &config::DesktopConfig) -> String {
+    let provider = if config.provider_name.trim().is_empty() {
+        config.provider_id.trim()
+    } else {
+        config.provider_name.trim()
+    };
+    let model = config.model.trim();
+    match (provider.is_empty(), model.is_empty()) {
+        (false, false) => format!("{provider} {model}"),
+        (false, true) => provider.to_owned(),
+        (true, false) => model.to_owned(),
+        (true, true) => "预设".to_owned(),
+    }
+}
+
+/// The preset whose id the config names, when it still exists.
+fn active_preset_mut(config: &mut config::DesktopConfig) -> Option<&mut config::Preset> {
+    let id = config.active_preset.clone()?;
+    config.presets.iter_mut().find(|preset| preset.id == id)
+}
+
 #[tauri::command]
 pub fn delete_preset(state: State<'_, SharedState>, id: String) -> Result<(), String> {
     let mut config = state
@@ -1876,6 +1984,9 @@ pub fn save_permission(state: State<'_, SharedState>, level: String) -> Result<(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         config.permission = Some(parsed.as_str().to_owned());
+        if let Some(preset) = active_preset_mut(&mut config) {
+            preset.permission = Some(parsed.as_str().to_owned());
+        }
         config::save_config(&config)?;
     }
     state.each_open(|conversation| conversation.engine.set_permission(parsed));
@@ -2161,8 +2272,13 @@ fn fingerprint(secret: Option<&str>) -> u64 {
 }
 
 /// Whether a conversation is working right now: a turn streaming into it, or a
-/// background command it started. Both belong to the engine that started them,
-/// so that engine may not be replaced under them.
+/// background command still running in it. Both belong to the engine that
+/// started them, so that engine may not be replaced under them.
+///
+/// A command that has already exited is not work in flight. Its result waits in
+/// the registry for the next turn's drain, and counting it as busy pinned the
+/// engine — and the connection it was built with — until the app restarted
+/// (ADR 0089).
 fn conversation_busy(conversation: &OpenConversation) -> bool {
     let streaming = conversation
         .cancel
@@ -2174,7 +2290,12 @@ fn conversation_busy(conversation: &OpenConversation) -> bool {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .is_some();
-    streaming || !conversation.engine.background_tasks().is_empty()
+    streaming
+        || conversation
+            .engine
+            .background_tasks()
+            .iter()
+            .any(|task| task.running)
 }
 
 /// Makes a conversation the one the window shows.
@@ -2999,7 +3120,7 @@ mod tests {
 
     use super::{
         collect_tree, copy_attachment, copy_folder, copy_preset, drain_deltas, rig_dirs,
-        rig_for_session, DELTA_FLUSH_BYTES,
+        rig_for_session, store_connection_in_preset, DELTA_FLUSH_BYTES,
     };
     use crate::config::{DesktopConfig, Preset};
     use crate::sessions::SessionMeta;
@@ -3291,6 +3412,85 @@ mod tests {
 
         assert_eq!(config.rig, "coding-live");
         assert_eq!(config.active_preset.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn saving_a_connection_edits_the_active_preset() {
+        let mut config = DesktopConfig {
+            provider: "openai-compatible".to_owned(),
+            provider_id: "volcengine".to_owned(),
+            provider_name: "Volcengine".to_owned(),
+            base_url: "https://ark.example/api/v3".to_owned(),
+            model: "doubao-pro-32k".to_owned(),
+            key_slot: Some("volcengine".to_owned()),
+            active_preset: Some("p1".to_owned()),
+            presets: vec![preset("office-live")],
+            ..DesktopConfig::default()
+        };
+
+        let id = store_connection_in_preset(&mut config);
+
+        assert_eq!(id, "p1");
+        assert_eq!(config.presets.len(), 1);
+        assert_eq!(config.active_preset.as_deref(), Some("p1"));
+        let saved = &config.presets[0];
+        assert_eq!(saved.model, "doubao-pro-32k");
+        assert_eq!(saved.base_url, "https://ark.example/api/v3");
+        assert_eq!(saved.key_slot.as_deref(), Some("volcengine"));
+        // The API save owns the connection, not the rig: a preset keeps the rig
+        // it was saved with.
+        assert_eq!(saved.rig, "office-live");
+    }
+
+    #[test]
+    fn a_connection_outside_any_preset_becomes_one() {
+        let mut config = DesktopConfig {
+            provider: "openai-compatible".to_owned(),
+            provider_id: "deepseek".to_owned(),
+            provider_name: "DeepSeek".to_owned(),
+            base_url: "https://api.deepseek.com".to_owned(),
+            model: "deepseek-chat".to_owned(),
+            rig: "coding-live".to_owned(),
+            permission: Some("workspace_auto".to_owned()),
+            // A config from before presets, or one whose preset was deleted.
+            active_preset: Some("gone".to_owned()),
+            ..DesktopConfig::default()
+        };
+
+        let id = store_connection_in_preset(&mut config);
+
+        assert_eq!(config.presets.len(), 1);
+        assert_eq!(config.active_preset.as_deref(), Some(id.as_str()));
+        let saved = &config.presets[0];
+        assert_eq!(saved.name, "DeepSeek deepseek-chat");
+        assert_eq!(saved.model, "deepseek-chat");
+        assert_eq!(saved.rig, "coding-live");
+        assert_eq!(saved.permission.as_deref(), Some("workspace_auto"));
+    }
+
+    #[test]
+    fn a_second_automatic_preset_gets_its_own_name() {
+        let mut config = DesktopConfig {
+            provider: "openai-compatible".to_owned(),
+            provider_id: "deepseek".to_owned(),
+            provider_name: "DeepSeek".to_owned(),
+            base_url: "https://api.deepseek.com".to_owned(),
+            model: "deepseek-chat".to_owned(),
+            presets: vec![Preset {
+                name: "DeepSeek deepseek-chat".to_owned(),
+                ..preset("coding-live")
+            }],
+            ..DesktopConfig::default()
+        };
+
+        let id = store_connection_in_preset(&mut config);
+
+        let saved = config
+            .presets
+            .iter()
+            .find(|entry| entry.id == id)
+            .expect("the preset it just made");
+        assert_eq!(saved.name, "DeepSeek deepseek-chat 2");
     }
 
     #[tokio::test]

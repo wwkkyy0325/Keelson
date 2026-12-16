@@ -3269,3 +3269,29 @@ first also shows where the shape runs out — ERC and DRC say a net is driven an
 a track is wide enough, not that the button lights the LED, and no tool in this
 set closes that gap.
 
+## 2026-12-16 — a connection save lands in the active preset
+
+- Saving the API settings no longer clears `activePreset`: the settings panel
+  writes the connection into the preset that is active, and a connection that
+  is in no preset becomes one, named `provider model` (` 2`, ` 3` … when that
+  name is taken). Before, the save detached the connection and only "save as a
+  preset" put it back.
+- `save_preset` adds a preset; a name that belongs to another preset is an
+  error instead of a silent overwrite. `save_rig` and `save_permission` write
+  back into the active preset.
+- The reap after a save no longer counts a finished-but-undrained background
+  command as work in flight (`conversation_busy` asks `task.running`), which
+  had pinned the old engine — and the old connection — until a restart.
+- The settings panel keeps itself open with `app.switchPending` when the
+  reopen left the engine on another model (a turn or a background command is
+  still running); the preset section now says Save edits the active preset and
+  the name field stores another.
+- The manual connection form starts on the `custom` key slot when entered from
+  a catalog provider instead of inheriting that provider's slot.
+- `desktop/src-tauri/src/sessions.rs` tests: a test fixture was missing the
+  `process` field `StoredTurn` gained on 2026-12-10, so `cargo test` in the
+  desktop crate did not compile; fixed there.
+- ADR 0089. `cargo test` in `desktop/src-tauri` 109 passed, `svelte-check` 0
+  errors, vitest 111 passed, release build with `custom-protocol`. Not seen in
+  a running window.
+

@@ -659,6 +659,7 @@ mod tests {
                     },
                     state: "Done".to_owned(),
                     answer: "ok".to_owned(),
+                    process: Vec::new(),
                     thinking: String::new(),
                     error: None,
                     duration_ms: 1,
