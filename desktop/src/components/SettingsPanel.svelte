@@ -5,6 +5,7 @@
     buildId,
     deletePreset,
     modelCatalog,
+    readKey,
     recordPaths,
     saveJournal,
     saveKey,
@@ -62,7 +63,12 @@
   let keySlot = $state("");
   /// The name typed for "save this connection as a preset".
   let presetName = $state("");
-  let keyDraft = $state("");
+  /// What the key field holds now. `null` means untouched: the field is empty
+  /// while hidden and shows the stored key once the eye toggle reveals it.
+  let keyDraft = $state<string | null>(null);
+  /// The key read back from the OS keychain for the slot on screen, fetched
+  /// only when the eye toggle asks for it. `null` means not read yet.
+  let storedKey = $state<string | null>(null);
   /// A SearXNG base URL, the last web-search backend after the model's own.
   let searchUrl = $state("");
   /// Where the per-turn records go (ADR 0063), and the two paths that setting
@@ -145,6 +151,11 @@
   );
   let presets = $derived(setup?.presets ?? []);
   let activePreset = $derived(setup?.activePreset ?? null);
+  let activePresetName = $derived(
+    presets.find((preset) => preset.id === activePreset)?.name ?? "",
+  );
+  let draftKey = $derived((keyDraft ?? "").trim());
+  let shownKey = $derived(keyDraft ?? (revealKey ? (storedKey ?? "") : ""));
 
   /// Empty means "use the profile's window"; a non-empty value must be a
   /// positive integer.
@@ -158,7 +169,7 @@
   let dirty = $derived(
     pendingApply ||
       (saved !== null &&
-        (keyDraft.trim() !== "" ||
+        (draftKey !== "" ||
           activeProviderKind !== saved.kind ||
           activeProviderId !== saved.providerId ||
           activeBaseUrl !== saved.baseUrl ||
@@ -313,6 +324,40 @@
     error = null;
   }
 
+  // A revealed key belongs to the slot it was read for: changing the slot,
+  // the provider or the list/manual mode hides it instead of showing one
+  // endpoint's key under another endpoint's name.
+  $effect(() => {
+    if (activeKeySlot) {
+      storedKey = null;
+      keyDraft = null;
+      revealKey = false;
+    }
+  });
+
+  /// The eye toggle. A saved key is read from the OS keychain the first time
+  /// it is asked for; a draft the user typed takes precedence over it.
+  async function toggleReveal(): Promise<void> {
+    if (revealKey) {
+      revealKey = false;
+      return;
+    }
+    if (!draftKey && hasKeyForSelection && storedKey === null) {
+      try {
+        storedKey = (await readKey(activeKeySlot)) ?? "";
+      } catch (cause) {
+        error = $t("settings.keyLookup", { message: errText(cause) });
+        return;
+      }
+      if (!storedKey) {
+        error = $t("settings.keyMissing");
+        return;
+      }
+    }
+    error = null;
+    revealKey = true;
+  }
+
   function kindLabel(kind: string): string {
     return kind === "anthropic-compatible"
       ? $t("wizard.model.anthropic")
@@ -367,7 +412,7 @@
       error = $t("settings.contextError");
       return;
     }
-    if (!hasKeyForSelection && !keyDraft.trim()) {
+    if (!hasKeyForSelection && !draftKey) {
       error = setup?.hasKey
         ? $t("settings.keyOther")
         : $t("settings.error.key");
@@ -376,8 +421,8 @@
     busy = true;
     phase = "saving";
     try {
-      if (keyDraft.trim()) {
-        await saveKey(keyDraft.trim(), activeKeySlot);
+      if (draftKey) {
+        await saveKey(draftKey, activeKeySlot);
         if (setup) {
           setup.hasKey = true;
           setup.keyProvider = activeKeySlot;
@@ -385,7 +430,10 @@
             setup.keyProviders = [...setup.keyProviders, activeKeySlot];
           }
         }
-        keyDraft = "";
+        // The draft is now what the keychain holds, so the eye keeps showing
+        // it if the reconnect below fails and the panel stays open.
+        storedKey = draftKey;
+        keyDraft = null;
       }
       await saveModel(
         activeProviderKind,
@@ -506,6 +554,56 @@
 
     <div class="settings-body">
       <section>
+        <h3>{$t("settings.presets")}</h3>
+        <p class="muted">{$t("settings.presetsHint")}</p>
+        {#if activePresetName}
+          <p class="hint">
+            {$t("settings.presetsActive", { name: activePresetName })}
+          </p>
+        {/if}
+        {#if presets.length === 0}
+          <p class="hint">{$t("settings.presetsEmpty")}</p>
+        {:else}
+          <ul class="preset-list">
+            {#each presets as preset (preset.id)}
+              <li class="preset-row">
+                <button
+                  class="preset-main"
+                  class:active={preset.id === activePreset}
+                  onclick={() => usePreset(preset.id)}
+                  disabled={busy}
+                >
+                  <strong>{preset.name}</strong>
+                  <span>
+                    {preset.rig} · {preset.providerName || preset.provider}
+                    {preset.model}
+                  </span>
+                </button>
+                <button
+                  class="link"
+                  onclick={() => removePreset(preset.id)}
+                  disabled={busy}
+                >
+                  {$t("settings.presetDelete")}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="preset-create">
+          <input
+            bind:value={presetName}
+            placeholder={$t("settings.presetName")}
+            spellcheck="false"
+          />
+          <button class="ghost" onclick={createPreset} disabled={busy}>
+            {$t("settings.presetSave")}
+          </button>
+        </div>
+        <p class="hint">{$t("settings.presetSaveHint")}</p>
+      </section>
+
+      <section>
         <h3>{$t("settings.model")}</h3>
         <p class="muted">{$t("settings.modelHint")}</p>
 
@@ -609,15 +707,62 @@
           <div class="key-row">
             <input
               type={revealKey ? "text" : "password"}
-              bind:value={keyDraft}
+              value={shownKey}
+              oninput={(event) => (keyDraft = event.currentTarget.value)}
               placeholder={hasKeyForSelection
                 ? $t("settings.keySaved")
                 : $t("wizard.key.placeholder")}
               autocomplete="off"
               spellcheck="false"
             />
-            <button class="ghost" onclick={() => (revealKey = !revealKey)}>
-              {revealKey ? $t("wizard.key.hide") : $t("wizard.key.show")}
+            <button
+              class="icon key-eye"
+              type="button"
+              onclick={() => void toggleReveal()}
+              disabled={!hasKeyForSelection && !draftKey}
+              title={revealKey ? $t("wizard.key.hide") : $t("wizard.key.show")}
+              aria-label={revealKey
+                ? $t("wizard.key.hide")
+                : $t("wizard.key.show")}
+              aria-pressed={revealKey}
+            >
+              {#if revealKey}
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a20.3 20.3 0 0 1 5.06-5.94"
+                  />
+                  <path
+                    d="M9.9 4.24A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a20.4 20.4 0 0 1-3.17 4.44"
+                  />
+                  <path d="M1 1l22 22" />
+                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                </svg>
+              {:else}
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              {/if}
             </button>
           </div>
         </label>
@@ -627,51 +772,6 @@
         {#if manual}
           <p class="hint">{$t("settings.keyLocalHint")}</p>
         {/if}
-      </section>
-
-      <section>
-        <h3>{$t("settings.presets")}</h3>
-        <p class="muted">{$t("settings.presetsHint")}</p>
-        {#if presets.length === 0}
-          <p class="hint">{$t("settings.presetsEmpty")}</p>
-        {:else}
-          <ul class="preset-list">
-            {#each presets as preset (preset.id)}
-              <li class="preset-row">
-                <button
-                  class="preset-main"
-                  class:active={preset.id === activePreset}
-                  onclick={() => usePreset(preset.id)}
-                  disabled={busy}
-                >
-                  <strong>{preset.name}</strong>
-                  <span>
-                    {preset.rig} · {preset.providerName || preset.provider}
-                    {preset.model}
-                  </span>
-                </button>
-                <button
-                  class="link"
-                  onclick={() => removePreset(preset.id)}
-                  disabled={busy}
-                >
-                  {$t("settings.presetDelete")}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        <div class="preset-create">
-          <input
-            bind:value={presetName}
-            placeholder={$t("settings.presetName")}
-            spellcheck="false"
-          />
-          <button class="ghost" onclick={createPreset} disabled={busy}>
-            {$t("settings.presetSave")}
-          </button>
-        </div>
-        <p class="hint">{$t("settings.presetSaveHint")}</p>
       </section>
 
       <section>

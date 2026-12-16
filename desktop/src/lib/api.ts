@@ -50,6 +50,13 @@ export function saveKey(key: string, providerId: string): Promise<void> {
   return invoke("save_key", { key, providerId });
 }
 
+/// The key saved in one slot, for the eye toggle in Settings. The key never
+/// lives in desktop.json; this asks the OS keychain for the same entry
+/// `saveKey` wrote.
+export function readKey(providerId: string): Promise<string | null> {
+  return invoke("read_key", { providerId });
+}
+
 export function saveModel(
   provider: string,
   providerId: string,

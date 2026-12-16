@@ -888,6 +888,20 @@ pub fn save_key(
     config::save_config(&config)
 }
 
+/// The key stored for one slot, for the eye toggle in Settings.
+///
+/// The key itself never lives in `desktop.json`: this reads the same OS
+/// keychain entry `save_key` wrote. It is a convenience on the user's own
+/// machine, not a secret boundary — the window already holds the key it saves.
+#[tauri::command]
+pub fn read_key(provider_id: String) -> Result<Option<String>, String> {
+    let slot = provider_id.trim();
+    if slot.is_empty() {
+        return Err("密钥必须对应一个提供方".to_owned());
+    }
+    config::load_key(slot, slot)
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn save_model(
@@ -3136,6 +3150,13 @@ mod tests {
             updated_at: 0,
             turns: 0,
         }
+    }
+
+    #[test]
+    fn a_key_lookup_needs_a_slot() {
+        // The eye toggle asks the keychain for the slot's key; an empty slot
+        // is refused before the keychain is touched (ADR 0090).
+        assert!(super::read_key("  ".to_owned()).is_err());
     }
 
     #[test]

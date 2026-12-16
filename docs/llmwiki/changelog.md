@@ -3295,3 +3295,18 @@ set closes that gap.
   errors, vitest 111 passed, release build with `custom-protocol`. Not seen in
   a running window.
 
+## 2026-12-16 — the settings panel leads with the preset and can show the key
+
+- The preset list is the first section of the settings panel (it was last),
+  names the active preset under its hint, and the hint text points Save below
+  at it; the connection form below edits the active preset.
+- The key field has an eye toggle. Revealing a key that is not being edited
+  reads the OS keychain entry for the slot on screen (`read_key` command,
+  `readKey` in `api.ts`), once per slot; hiding returns the password mask.
+  Switching provider, slot or list/manual mode clears it.
+- Keys still live only in the OS keychain; `desktop.json` keeps the slot
+  name, not the key. An empty slot name is refused by `read_key`.
+- ADR 0090. `cargo test` in `desktop/src-tauri` 110 passed, `svelte-check` 0
+  errors, vitest 111 passed, release build with `custom-protocol`. Not seen in
+  a running window.
+

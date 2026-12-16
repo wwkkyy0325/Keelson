@@ -276,6 +276,18 @@ pre {
   letter-spacing: 0.02em;
 }
 
+.key-row .key-eye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.4rem;
+  padding: 0.3rem 0.6rem;
+}
+
+.key-row .key-eye svg {
+  display: block;
+}
+
 .connect-key {
   display: flex;
   flex-direction: column;
